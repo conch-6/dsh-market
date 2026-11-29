@@ -137,6 +137,12 @@ export interface ManagedBundleRow {
   source?: string
   /** How `updateBundle` can replace it; absent when it cannot. */
   update?: 'registry' | 'git'
+  /**
+   * What older managers (0.14.x) say instead of `update`: whether `updateBundle`
+   * accepts the row. Only registry-spec rows under their own name are ever
+   * `true` there, so it stands for `update: 'registry'` and nothing else (#909).
+   */
+  updatable?: boolean
 }
 
 export interface OfficialPluginManagerLike {
@@ -487,7 +493,7 @@ async function planInPlaceUpdate(
   let gitSpec: string | undefined
   if (named !== undefined) {
     row = rows.find(entry => entry.name === named)
-    if (row?.update !== 'registry') return decline(row === undefined ? 'not an installed bundle' : 'the host does not list it as updatable from a registry')
+    if (row?.update !== 'registry' && !(row?.update === undefined && row?.updatable === true)) return decline(row === undefined ? 'not an installed bundle' : 'the host does not list it as updatable from a registry')
     to = targetVersionOf(spec)
     if (to === '') return decline('the target is not an exact version')
   } else {
@@ -614,6 +620,20 @@ async function updateInPlace(
     // The host cannot express this update at all (not newer, not updatable):
     // nothing changed, and the ordinary path can still do it.
     if (managementCode(last.error) === 'invalid-spec') return null
+    // `not-bundle` at the check is the host reading `dsh` out of `pnpm view`,
+    // and pnpm 11 can answer that from its own install cache, which keeps only
+    // the fields an install needs: no `dsh`. Measured on dsh 0.2.2-rc.5 with
+    // the Tencent mirror (the China region's registry): any plugin that had
+    // not been republished since it was installed was refused this way, the
+    // market included, while the same `pnpm view` with an empty cache printed
+    // the bundle. Nothing changed yet, and the ordinary path installs and
+    // checks the real package, so it takes over; a version that truly is not
+    // a bundle is still refused there, by the install, and rolled back.
+    // (Libraries never get this far: the update list leaves them out, #793.)
+    if (managementCode(last.error) === 'not-bundle') {
+      logEvent('warn', 'update-in-place', `${plan.name}: the host's registry check found no bundle in ${plan.to}, which pnpm's metadata cache can cause; using the ordinary update path instead`)
+      return null
+    }
     return { ...asManaged(last), untouched: true }
   }
   if (outcome.step === 'remove') {

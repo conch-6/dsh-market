@@ -15,6 +15,7 @@ import {
   pluginCategories,
   pluginName,
   type RegistryPlugin,
+  offeredUpdateVersion,
   themePlugins as themePluginsOf,
 } from './market-data.ts'
 import css from './Market.module.css'
@@ -52,7 +53,7 @@ import type { MarketSectionProps } from './market-types.ts'
 type MarketRenderIn = { props: MarketSectionProps }
   & Pick<MarketStateCtx,
     'activations' | 'backupRestored' | 'bodyRef' | 'bootId' | 'busyUrl' | 'cancelling' | 'capsOpen' |
-    'catalogVersionTip' | 'catsOpen' | 'catsSentinel' | 'catsStuck' | 'catsWrapRef' |
+    'catalogPreview' | 'catalogVersionTip' | 'catsOpen' | 'catsSentinel' | 'catsStuck' | 'catsWrapRef' |
     'clearingStale' | 'data' | 'doneUrls' | 'envReady' |
     'groupOrder' | 'groups' | 'hostCompatibility' | 'hotNames' | 'hotUrls' | 'installTimes' |
     'installed' | 'installedFiles' | 'installedMenuName' | 'installedSort' | 'installedView' |
@@ -82,7 +83,7 @@ type MarketRenderIn = { props: MarketSectionProps }
 export function useMarketRender(c: MarketRenderIn) {
   const {
     activations, askRestore, backupRestored, blockToggleName, blockedNameSet, bodyRef, bootId,
-    busyUrl, cancelling, capsOpen, catalogInstalled, catalogVersionTip, catsOpen, catsSentinel,
+    busyUrl, cancelling, capsOpen, catalogInstalled, catalogPreview, catalogVersionTip, catsOpen, catsSentinel,
     catsStuck, catsWrapRef, clearStaleFavorites, clearingStale, data, dependencyOnlyNames, doCancel,
     doGroupAction, doToggle, doUpdate, doUpdateAll, doUseSkin, doneUrls,
     effectiveDisabledSet, envReady, favoriteStale, favoriteUrlSet, groupOrder, groups,
@@ -100,6 +101,8 @@ export function useMarketRender(c: MarketRenderIn) {
     toggleUpdateExempt, togglingName, updateCheck, updateExemptSet, updatedNames, updates,
     updatingAll, updatingName, visibleCats,
   } = c
+  const discoverCatalog = data ?? catalogPreview
+  const categoryNames = discoverCatalog?.categories
 // #558: count restart-pending session changes (restartNames), not every
   // completed `updatedNames` entry (which would double-count a batch update
   // that reports both a done URL and a name for the same plugin).
@@ -694,7 +697,7 @@ export function useMarketRender(c: MarketRenderIn) {
             <PinnedNote plugin={p} t={t} />
             {pluginCategories(p).map(category => (
               <span key={category} className={css.tag}>
-                {(data!.categories[category] && (data!.categories[category]![lang] || data!.categories[category]!.en)) || category}
+                {categoryNames?.[category]?.[lang] || categoryNames?.[category]?.en || category}
               </span>
             ))}
           </div>
@@ -901,7 +904,7 @@ export function useMarketRender(c: MarketRenderIn) {
     )
   }
 
-  const categories = data === null ? [] : Object.keys(data.categories)
+  const categories = discoverCatalog === null ? [] : Object.keys(discoverCatalog.categories)
 
   useLayoutEffect(() => { setVisibleCats(null) }, [lang, categories.length])
   // The sidebar page is often much wider than the settings dialog. A budget
@@ -922,7 +925,7 @@ export function useMarketRender(c: MarketRenderIn) {
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [data])
+  }, [discoverCatalog])
   useLayoutEffect(() => {
     if (visibleCats !== null) return
     const el = catsWrapRef.current
@@ -937,7 +940,7 @@ export function useMarketRender(c: MarketRenderIn) {
     let fits = 0
     for (const chip of chips) { if (chip.offsetTop < rowTwoTop) fits += 1 }
     setVisibleCats(Math.max(1, fits))
-  }, [visibleCats, data])
+  }, [visibleCats, discoverCatalog])
 
   useEffect(() => {
     // The Plugins tab scrolls with the host page. Collapse-on-scroll against
@@ -1082,7 +1085,7 @@ export function useMarketRender(c: MarketRenderIn) {
 
   const marketUpdateStatus = updates[selfName]
   const eligibleMarketVersion = marketUpdateStatus?.updateAvailable === true
-    ? marketUpdateStatus.eligibleVersion ?? marketUpdateStatus.latest ?? null
+    ? offeredUpdateVersion(marketUpdateStatus)
     : null
   const heldMarketVersion = marketUpdateStatus?.heldUpdate
   const showMarketWait = typeof heldMarketVersion?.latest === 'string'
@@ -1100,7 +1103,7 @@ export function useMarketRender(c: MarketRenderIn) {
     if (!status || !status.updateAvailable || updatedNames.includes(self) || quietUpdateSet.has(self)) return null
     return {
       name: self,
-      version: status.eligibleVersion ?? status.latest ?? null,
+      version: offeredUpdateVersion(status),
       restoreRequired: status.restoreRequired === true,
     }
   })()
@@ -1114,8 +1117,18 @@ export function useMarketRender(c: MarketRenderIn) {
   // Update-all on the Installed row. On the Plugins tab the host already has
   // a page title, so it sits on the market's own tab row; Settings and the
   // sidebar keep it in the heading.
+  // "Update all" leaves out plugins that are switched off, so they are easy to
+  // forget. Say how many are waiting; each updates from its own card (#1257).
+  const disabledUpdateCount = Object.keys(installed).filter(name => name !== selfName
+    && effectiveDisabledSet.has(name)
+    && isPluginUpdatable(name, String(installed[name]), updates[name], updatedNames, quietUpdateSet)).length
   const batchActions = (
     <>
+      {disabledUpdateCount >= 1 && (
+        <span className={css.spec} title={t('disabledUpdatesHint')}>
+          {t('disabledUpdates').replace('{0}', String(disabledUpdateCount))}
+        </span>
+      )}
       {reminderBatchUpdatableNames.length >= 1 && (
         <Button
           variant="primary"
