@@ -8101,6 +8101,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		};
 		//#endregion
 		//#region src/client/discovery-scan.ts
+		// 兼容性结论由公开仓库预计算，浏览器直接读原始 JSON（jsDelivr 带 CORS）
+		const COMPAT_URL = "https://cdn.jsdelivr.net/gh/conch-6/dsh-compat-data@main/compat.json";
+		const COMPAT_TTL_MS = 216e5;
 		const BATCH_SIZE = 64;
 		const BATCH_BYTES = 32640;
 		const UNAVAILABLE_RETRY_MS = 3e5;
@@ -8236,6 +8239,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			gone = false;
 			timer;
 			verdictsChanged = false;
+			compat;
+			compatPending;
 			constructor(onCatalogGenerationChange) {
 				this.onCatalogGenerationChange = onCatalogGenerationChange;
 			}
@@ -8275,7 +8280,29 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.catalogRefreshUsed = false;
 				this.pending = void 0;
 				this.verdictsChanged = false;
+				this.compat = void 0;
+				this.compatPending = void 0;
 				this.snapshot = void 0;
+			}
+			loadCompat() {
+				this.compat ??= { loadedAt: 0, hostVersion: null, plugins: Object.create(null) };
+				if (this.compatPending !== void 0) return this.compatPending;
+				this.compatPending = (async () => {
+					try {
+						const response = await fetch(COMPAT_URL, { cache: "no-store" });
+						if (!response.ok) throw new Error(`HTTP ${response.status}`);
+						const body = await response.json();
+						if (body?.plugins == null || typeof body?.plugins !== "object" || Array.isArray(body.plugins)) throw new Error("Invalid compatibility data");
+						this.compat = {
+							loadedAt: Date.now(),
+							hostVersion: typeof body.hostVersion === "string" ? body.hostVersion : null,
+							plugins: body.plugins
+						};
+					} catch {
+						this.compat.loadedAt = Date.now() - (COMPAT_TTL_MS - REQUEST_RETRY_MS);
+					}
+				})().finally(() => { this.compatPending = void 0; });
+				return this.compatPending;
 			}
 			setEnabled(enabled) {
 				if (this.getSnapshot().enabled === enabled) return;
@@ -8545,41 +8572,23 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.request(batch);
 			}
 			async request(batch) {
-				let responseBody;
-				let requestFailed = false;
-				try {
-					const response = await fetch(api("/dsh-market/discovery-compatibility"), {
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify(requestBody(batch.entries))
-					});
-					if (response.status === 404 && batch.context === this.context) this.setUnavailable();
-					if (!response.ok) throw new Error(`HTTP ${response.status}`);
-					responseBody = await response.json();
-					if (responseBody?.plugins === null || typeof responseBody?.plugins !== "object" || Array.isArray(responseBody.plugins)) throw new Error("Invalid compatibility response");
-				} catch {
-					requestFailed = true;
-				}
+				await this.loadCompat();
 				if (this.pending === batch) this.pending = void 0;
 				if (batch.context !== this.context) {
 					this.update();
 					return;
 				}
-				const responseHost = responseBody?.hostVersion;
-				if ((typeof responseHost === "string" || responseHost === null) && responseHost !== this.hostVersion) {
-					if (this.hostVersion === void 0) this.hostVersion = responseHost;
-					else {
-						if (this.visibleKeys().length > 0) this.refreshCatalog();
-						requestFailed = true;
-					}
+				const compat = this.compat;
+				const hostChanged = compat.hostVersion !== null && compat.hostVersion !== this.hostVersion;
+				if (hostChanged) {
+					this.hostVersion = compat.hostVersion;
+					this.invalidate();
 				}
 				const now = Date.now();
-				let catalogChanged = false;
 				for (const entry of batch.entries) {
 					if (this.entries.get(entry.key) !== entry) continue;
-					const verdict = readVerdict(requestFailed ? void 0 : responseBody?.plugins?.[entry.key]);
-					if (verdict.catalogChanged === true) catalogChanged = true;
-					const retryAt = verdict.basis !== "unavailable" || verdict.catalogChanged === true ? Infinity : now + (verdict.retryAfterMs ?? (requestFailed ? REQUEST_RETRY_MS : UNAVAILABLE_RETRY_MS));
+					const verdict = readVerdict(compat.plugins?.[entry.key]);
+					const retryAt = verdict.basis !== "unavailable" ? Infinity : now + REQUEST_RETRY_MS;
 					this.results.set(entry.key, {
 						entry,
 						verdict,
@@ -8589,7 +8598,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					});
 					this.verdictsChanged = true;
 				}
-				if (catalogChanged && this.visibleKeys().some((key) => this.results.get(key)?.verdict.catalogChanged === true)) this.refreshCatalog();
 				this.update();
 			}
 			refreshCatalog() {

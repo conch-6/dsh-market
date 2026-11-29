@@ -5,8 +5,11 @@ import { noteSources } from './source-status.ts'
 import { setOrgPolicy } from './org-policy.ts'
 
 const BATCH_SIZE = 64
-// The route accepts up to 32 KiB. Versions and revisions repeat their keys.
 const BATCH_BYTES = 32 * 1024 - 128
+// 兼容性结论由 conch-6/dsh-compat-data 的 GitHub Actions 预计算并挂仓库，
+// 浏览器直接读原始 JSON（jsDelivr 带 CORS），不再由插件服务器现场算。
+const COMPAT_URL = 'https://cdn.jsdelivr.net/gh/conch-6/dsh-compat-data@main/compat.json'
+const COMPAT_TTL_MS = 6 * 60 * 60_000
 const UNAVAILABLE_RETRY_MS = 5 * 60_000
 const REQUEST_RETRY_MS = 30_000
 const MUTABLE_SOURCE_TTL_MS = 24 * 60 * 60_000
@@ -186,6 +189,8 @@ export class DiscoveryScan {
   private gone = false
   private timer: ReturnType<typeof setTimeout> | undefined
   private verdictsChanged = false
+  private compat: { loadedAt: number; hostVersion: string | null; plugins: Record<string, HostCompatibility> } | undefined
+  private compatPending: Promise<void> | undefined
 
   constructor(private readonly onCatalogGenerationChange: () => void) {}
 
@@ -221,7 +226,36 @@ export class DiscoveryScan {
     this.catalogRefreshUsed = false
     this.pending = undefined
     this.verdictsChanged = false
+    this.compat = undefined
+    this.compatPending = undefined
     this.snapshot = undefined
+  }
+
+  /** 从公开仓库读取预计算的兼容性结论（一次加载，定时失效）。 */
+  private loadCompat(): Promise<void> {
+    this.compat ??= { loadedAt: 0, hostVersion: null, plugins: Object.create(null) }
+    if (this.compatPending !== undefined) return this.compatPending
+    this.compatPending = (async () => {
+      try {
+        const response = await fetch(COMPAT_URL, { cache: 'no-store' })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const body = await response.json() as {
+          hostVersion?: unknown; plugins?: unknown
+        }
+        if (body?.plugins === null || typeof body?.plugins !== 'object' || Array.isArray(body.plugins)) {
+          throw new Error('Invalid compatibility data')
+        }
+        this.compat = {
+          loadedAt: Date.now(),
+          hostVersion: typeof body.hostVersion === 'string' ? body.hostVersion : null,
+          plugins: body.plugins as Record<string, HostCompatibility>,
+        }
+      } catch {
+        // 读不到就保持空表：卡片显示"未知"，不阻塞市场其它功能。
+        this.compat.loadedAt = Date.now() - (COMPAT_TTL_MS - REQUEST_RETRY_MS)
+      }
+    })().finally(() => { this.compatPending = undefined })
+    return this.compatPending
   }
 
   setEnabled(enabled: boolean) {
@@ -496,52 +530,28 @@ export class DiscoveryScan {
   }
 
   private async request(batch: Batch) {
-    let responseBody: { hostVersion?: Snapshot['hostVersion']; plugins?: Record<string, HostCompatibility> } | undefined
-    let requestFailed = false
-    try {
-      const response = await fetch(api('/dsh-market/discovery-compatibility'), {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(requestBody(batch.entries)),
-      })
-      if (response.status === 404 && batch.context === this.context) this.setUnavailable()
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      responseBody = await response.json()
-      if (responseBody?.plugins === null || typeof responseBody?.plugins !== 'object'
-        || Array.isArray(responseBody.plugins)) throw new Error('Invalid compatibility response')
-    } catch {
-      requestFailed = true
-    }
+    await this.loadCompat()
     if (this.pending === batch) this.pending = undefined
     if (batch.context !== this.context) {
       this.update()
       return
     }
-    // The catalog owns host changes. A delayed batch cannot restore a host
-    // value that a newer catalog has already replaced.
-    const responseHost = responseBody?.hostVersion
-    if ((typeof responseHost === 'string' || responseHost === null) && responseHost !== this.hostVersion) {
-      if (this.hostVersion === undefined) this.hostVersion = responseHost
-      else {
-        if (this.visibleKeys().length > 0) this.refreshCatalog()
-        requestFailed = true
-      }
+    const compat = this.compat!
+    const hostChanged = compat.hostVersion !== null && compat.hostVersion !== this.hostVersion
+    if (hostChanged) {
+      this.hostVersion = compat.hostVersion
+      this.invalidate()
     }
     const now = Date.now()
-    let catalogChanged = false
     for (const entry of batch.entries) {
       if (this.entries.get(entry.key) !== entry) continue
-      const verdict = readVerdict(requestFailed ? undefined : responseBody?.plugins?.[entry.key])
-      if (verdict.catalogChanged === true) catalogChanged = true
-      const retryAt = verdict.basis !== 'unavailable' || verdict.catalogChanged === true ? Infinity
-        : now + (verdict.retryAfterMs ?? (requestFailed ? REQUEST_RETRY_MS : UNAVAILABLE_RETRY_MS))
+      const verdict = readVerdict(compat.plugins?.[entry.key])
+      const retryAt = verdict.basis !== 'unavailable' ? Infinity : now + REQUEST_RETRY_MS
       this.results.set(entry.key, {
         entry, verdict, retryAt, automaticRetryUsed: batch.retry,
         expiresAt: verdict.basis !== 'unavailable' && entry.expires ? now + MUTABLE_SOURCE_TTL_MS : Infinity,
       })
       this.verdictsChanged = true
-    }
-    if (catalogChanged && this.visibleKeys().some(key => this.results.get(key)?.verdict.catalogChanged === true)) {
-      this.refreshCatalog()
     }
     this.update()
   }
