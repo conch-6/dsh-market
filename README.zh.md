@@ -5,6 +5,13 @@
 # dsh-market
 
 [English](README.md) | 中文
+> **这是一个修改版复刻。** 相对上游的改动：
+>
+> - 插件与宿主版本的兼容性改为 **GitHub Actions 预先算好**，浏览器直接读 [conch-6/dsh-compat-data](https://github.com/conch-6/dsh-compat-data) 的数据（走 jsDelivr），服务器不再逐次计算。
+> - 已同步到上游 `v1.85.0`。
+>
+> 安装方式：在 DSH 里把这个仓库地址当插件源添加，或克隆到本地安装——和装官方包效果一样。
+
 
 [![npm](https://img.shields.io/npm/v/dshmarket)](https://www.npmjs.com/package/dshmarket)
 [![downloads](https://img.shields.io/npm/dm/dshmarket)](https://www.npmjs.com/package/dshmarket)
