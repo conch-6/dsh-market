@@ -8104,6 +8104,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		// 兼容性结论由公开仓库预计算，浏览器直接读原始 JSON（jsDelivr 带 CORS）
 		const COMPAT_URL = "https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json";
 		const COMPAT_TTL_MS = 216e5;
+		const CDN_CATALOG_URL = "https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/plugins.json";
+		const CDN_CACHE_NAME = "dshmarket-catalog-v1";
+		const CDN_TTL_MS = 36e5;
 		const BATCH_SIZE = 64;
 		const BATCH_BYTES = 32640;
 		const UNAVAILABLE_RETRY_MS = 3e5;
@@ -8151,6 +8154,55 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
 				}
 			}
+		}
+		let cdnCatalog = null;
+		let cdnPending;
+		function readCatalogFromCdn() {
+			if (cdnCatalog !== null && Date.now() - cdnCatalog.at <= CDN_TTL_MS) return Promise.resolve(cdnCatalog);
+			cdnPending ??= (async () => {
+				try {
+					const cache = await caches.open(CDN_CACHE_NAME);
+					let response = await cache.match(CDN_CATALOG_URL);
+					if (response === void 0 || response.headers.get("x-dsh-cdn-at") === null || Date.now() - Number(response.headers.get("x-dsh-cdn-at") ?? 0) > CDN_TTL_MS) {
+						const fresh = await fetch(CDN_CATALOG_URL, { cache: "no-store" });
+						if (!fresh.ok) throw new Error(`HTTP ${fresh.status}`);
+						response = fresh;
+						try {
+							const stamped = new Response(await fresh.clone().arrayBuffer(), {
+								headers: { "content-type": "application/json", "x-dsh-cdn-at": String(Date.now()) }
+							});
+							await cache.put(CDN_CATALOG_URL, stamped);
+						} catch {}
+					}
+					const body = JSON.parse(new TextDecoder().decode(await response.arrayBuffer()));
+					if (!Array.isArray(body.plugins) || body.plugins.length === 0) throw new Error("the CDN catalog carried no data");
+					const updated = typeof body.updated === "string" ? body.updated : "";
+					const plugins = body.plugins;
+					cdnCatalog = { plugins, updated, at: Date.now() };
+					return { plugins, updated };
+				} catch {
+					return null;
+				} finally {
+					cdnPending = void 0;
+				}
+			})();
+			return cdnPending;
+		}
+		function mergeCatalogEntries(serverPlugins, cdnPlugins) {
+			const seen = new Set();
+			const merged = serverPlugins.filter((plugin) => {
+				const url = typeof plugin.url === "string" ? plugin.url.toLowerCase() : "";
+				if (url === "" || seen.has(url)) return false;
+				seen.add(url);
+				return true;
+			});
+			for (const plugin of cdnPlugins) {
+				const url = typeof plugin.url === "string" ? plugin.url.toLowerCase() : "";
+				if (url === "" || seen.has(url)) continue;
+				seen.add(url);
+				merged.push(plugin);
+			}
+			return merged;
 		}
 		function initialPreference() {
 			try {
@@ -8338,6 +8390,21 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							items: [first.registry.plugins]
 						};
 						this.catalogDownload = download;
+						if (first.pages === void 0 || first.pages === 1) {
+							const cdn = await readCatalogFromCdn();
+							if (request !== this.catalogRequest) return "superseded";
+							if (cdn !== null) {
+								this.catalogDownload = void 0;
+								this.catalogPreview = null;
+								this.setCatalog({
+									...first.registry,
+									updated: cdn.updated || first.registry.updated,
+									count: cdn.plugins.length,
+									plugins: mergeCatalogEntries(first.registry.plugins, cdn.plugins)
+								}, typeof first.hostVersion === "string" || first.hostVersion === null ? first.hostVersion : void 0);
+								return "loaded";
+							}
+						}
 					}
 					const { first, items } = download;
 					const pages = first.pages ?? 1;
