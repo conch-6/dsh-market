@@ -10,11 +10,6 @@ const BATCH_BYTES = 32 * 1024 - 128
 // 浏览器直接读原始 JSON（jsDelivr 带 CORS），不再由插件服务器现场算。
 const COMPAT_URL = 'https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json'
 const COMPAT_TTL_MS = 6 * 60 * 60_000
-// 目录本体（1.3 万条，几 MB）由浏览器直连 CDN 读取（jsDelivr 自动 br 压缩、带 CORS），
-// 服务器只答第一页：登录态、策略、来源状态和用户自有目录的条目，前端合并。
-const CDN_CATALOG_URL = 'https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/catalog.json'
-const CDN_CACHE_NAME = 'dshmarket-catalog-v1'
-const CDN_TTL_MS = 60 * 60_000
 const UNAVAILABLE_RETRY_MS = 5 * 60_000
 const REQUEST_RETRY_MS = 30_000
 const MUTABLE_SOURCE_TTL_MS = 24 * 60 * 60_000
@@ -116,70 +111,6 @@ async function readCatalogPage(
 
 function initialPreference(): boolean {
   try { return localStorage.getItem(HOST_FILTER_KEY) !== 'all' } catch { return true }
-}
-
-let cdnCatalog: { plugins: RegistryPlugin[]; updated: string; at: number } | null = null
-let cdnPending: Promise<{ plugins: RegistryPlugin[]; updated: string } | null> | undefined
-
-/**
- * 从 CDN 读目录本体，Cache API 缓存 TTL 内复用（二次进市场零下载）。
- * 失败返回 null，调用方回退到服务器分页的老路。
- */
-function readCatalogFromCdn(): Promise<{ plugins: RegistryPlugin[]; updated: string } | null> {
-  if (cdnCatalog !== null && Date.now() - cdnCatalog.at <= CDN_TTL_MS) return Promise.resolve(cdnCatalog)
-  cdnPending ??= (async () => {
-    try {
-      const cache = await caches.open(CDN_CACHE_NAME)
-      let response = await cache.match(CDN_CATALOG_URL)
-      let fetched = false
-      if (response === undefined || response.headers.get('x-dsh-cdn-date') === null
-        || Date.now() - Number(response.headers.get('x-dsh-cdn-at') ?? 0) > CDN_TTL_MS) {
-        fetched = true
-        const fresh = await fetch(CDN_CATALOG_URL, { cache: 'no-store' })
-        if (!fresh.ok) throw new Error(`HTTP ${fresh.status}`)
-        response = fresh
-        // 存一份带时间戳的副本；失败就退回内存缓存，不打断本次加载。
-        try {
-          const stamped = new Response(await fresh.clone().arrayBuffer(), {
-            headers: { 'content-type': 'application/json', 'x-dsh-cdn-at': String(Date.now()), 'x-dsh-cdn-date': '' },
-          })
-          await cache.put(CDN_CATALOG_URL, stamped)
-        } catch { /* storage may be unavailable */ }
-      }
-      const body = JSON.parse(new TextDecoder().decode(await response.arrayBuffer())) as {
-        updated?: unknown; plugins?: unknown
-      }
-      if (!Array.isArray(body.plugins) || body.plugins.length === 0) throw new Error('the CDN catalog carried no data')
-      const updated = typeof body.updated === 'string' ? body.updated : ''
-      const plugins = body.plugins as RegistryPlugin[]
-      cdnCatalog = { plugins, updated, at: Date.now() }
-      return { plugins, updated }
-    } catch {
-      // 回退：CDN 不可达就清掉挂起的共享读，让调用方走服务器。
-      return null
-    } finally {
-      cdnPending = undefined
-    }
-  })()
-  return cdnPending
-}
-
-/** CDN 条目与服务器条目按 url 去重合并；服务器条目（自有目录/过滤结果）排前。 */
-function mergeCatalogEntries(serverPlugins: RegistryPlugin[], cdnPlugins: RegistryPlugin[]): RegistryPlugin[] {
-  const seen = new Set<string>()
-  const merged = serverPlugins.filter(plugin => {
-    const url = typeof plugin.url === 'string' ? plugin.url.toLowerCase() : ''
-    if (url === '' || seen.has(url)) return false
-    seen.add(url)
-    return true
-  })
-  for (const plugin of cdnPlugins) {
-    const url = typeof plugin.url === 'string' ? plugin.url.toLowerCase() : ''
-    if (url === '' || seen.has(url)) continue
-    seen.add(url)
-    merged.push(plugin)
-  }
-  return merged
 }
 
 function describeEntry(plugin: RegistryPlugin): Entry | null {
@@ -360,21 +291,6 @@ export class DiscoveryScan {
         setOrgPolicy(first.policy)
         download = { first, items: [first.registry.plugins] }
         this.catalogDownload = download
-        // 目录本体走 CDN：单页（无自有目录源）时用 CDN 全量替换服务器条目，
-        // 多页时把 CDN 条目并进第一页，剩余页照旧。CDN 失败回退服务器分页。
-        if (first.pages === undefined || first.pages === 1) {
-          const cdn = await readCatalogFromCdn()
-          if (request !== this.catalogRequest) return 'superseded'
-          if (cdn !== null) {
-            this.catalogDownload = undefined
-            this.catalogPreview = null
-            this.setCatalog(
-              { ...first.registry, updated: cdn.updated || first.registry.updated, count: cdn.plugins.length, plugins: mergeCatalogEntries(first.registry.plugins, cdn.plugins) },
-              typeof first.hostVersion === 'string' || first.hostVersion === null ? first.hostVersion : undefined,
-            )
-            return 'loaded'
-          }
-        }
       }
       const { first, items } = download
       const pages = first.pages ?? 1
