@@ -8102,7 +8102,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		//#endregion
 		//#region src/client/discovery-scan.ts
 		// 兼容性结论由公开仓库预计算，浏览器直接读原始 JSON（jsDelivr 带 CORS）
-		const COMPAT_URL = "https://cdn.jsdelivr.net/gh/conch-6/dsh-compat-data@main/compat.json";
+		const COMPAT_URL = "https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json";
 		const COMPAT_TTL_MS = 216e5;
 		const BATCH_SIZE = 64;
 		const BATCH_BYTES = 32640;

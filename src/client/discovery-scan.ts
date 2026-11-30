@@ -8,7 +8,7 @@ const BATCH_SIZE = 64
 const BATCH_BYTES = 32 * 1024 - 128
 // 兼容性结论由 conch-6/dsh-compat-data 的 GitHub Actions 预计算并挂仓库，
 // 浏览器直接读原始 JSON（jsDelivr 带 CORS），不再由插件服务器现场算。
-const COMPAT_URL = 'https://cdn.jsdelivr.net/gh/conch-6/dsh-compat-data@main/compat.json'
+const COMPAT_URL = 'https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json'
 const COMPAT_TTL_MS = 6 * 60 * 60_000
 const UNAVAILABLE_RETRY_MS = 5 * 60_000
 const REQUEST_RETRY_MS = 30_000
