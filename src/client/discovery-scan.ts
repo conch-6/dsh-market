@@ -12,7 +12,7 @@ const COMPAT_URL = 'https://gh.teny.fun/https://raw.githubusercontent.com/conch-
 const COMPAT_TTL_MS = 6 * 60 * 60_000
 // 目录本体（1.3 万条，几 MB）由浏览器直连 CDN 读取（jsDelivr 自动 br 压缩、带 CORS），
 // 服务器只答第一页：登录态、策略、来源状态和用户自有目录的条目，前端合并。
-const CDN_CATALOG_URL = 'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/plugins.json'
+const CDN_CATALOG_URL = 'https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/catalog.json'
 const CDN_CACHE_NAME = 'dshmarket-catalog-v1'
 const CDN_TTL_MS = 60 * 60_000
 const UNAVAILABLE_RETRY_MS = 5 * 60_000

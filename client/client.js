@@ -8104,7 +8104,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		// 兼容性结论由公开仓库预计算，浏览器直接读原始 JSON（jsDelivr 带 CORS）
 		const COMPAT_URL = "https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json";
 		const COMPAT_TTL_MS = 216e5;
-		const CDN_CATALOG_URL = "https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/plugins.json";
+		const CDN_CATALOG_URL = "https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/catalog.json";
 		const CDN_CACHE_NAME = "dshmarket-catalog-v1";
 		const CDN_TTL_MS = 36e5;
 		const BATCH_SIZE = 64;
