@@ -4,30 +4,15 @@
  * body reader.
  */
 
-import { gzipSync } from 'node:zlib'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
-/** Write a JSON payload with no-store caching. Bodies over this size are gzipped when the client accepts it. */
-const GZIP_MIN_BYTES = 4 * 1024
-
+/** Write a JSON payload with no-store caching. */
 export function sendJson(response: ServerResponse, status: number, payload: unknown): void {
-  const body = Buffer.from(JSON.stringify(payload), 'utf8')
-  const accepts = String(response.req?.headers['accept-encoding'] ?? '')
-  if (body.length >= GZIP_MIN_BYTES && /\bgzip\b/.test(accepts)) {
-    response.writeHead(status, {
-      'cache-control': 'no-store',
-      'content-type': 'application/json; charset=utf-8',
-      'content-encoding': 'gzip',
-      vary: 'accept-encoding',
-    })
-    response.end(zlib.gzipSync(body))
-    return
-  }
   response.writeHead(status, {
     'cache-control': 'no-store',
     'content-type': 'application/json; charset=utf-8',
   })
-  response.end(body)
+  response.end(JSON.stringify(payload))
 }
 
 /**
