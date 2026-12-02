@@ -159,7 +159,8 @@ const fake = vi.hoisted(() => ({
   calls: [] as string[][],
 }))
 
-vi.mock('../src/dsh-cli.ts', () => {
+vi.mock('../src/dsh-cli.ts', async (importOriginal) => {
+  const { acceptsManagedAddTarget } = await importOriginal<typeof import('../src/dsh-cli.ts')>()
   function writePkg(name: string, manifest: unknown, artifacts: string[] = [], artifactContents: Record<string, string> = {}): void {
     const root = join(fake.profileDir, 'node_modules', name)
     // Replace, do not merge: pnpm swaps the package directory when the
@@ -378,7 +379,9 @@ vi.mock('../src/dsh-cli.ts', () => {
     if (target.startsWith('github:')) {
       const hash = target.indexOf('#')
       const repoKey = hash === -1 ? target : target.slice(0, hash)
-      const commit = hash === -1 ? undefined : target.slice(hash + 1)
+      const selectors = hash === -1 ? [] : target.slice(hash + 1).split('&')
+      const commit = selectors.find(selector => /^[0-9a-f]{40}$/.test(selector))
+      const subpath = selectors.find(selector => selector.startsWith('path:/'))?.slice('path:'.length)
       const repo = fake.repos[target] ?? (hash === -1 ? undefined : fake.repos[repoKey])
       if (repo === undefined) return { exitCode: 1, timedOut: false, stdout: '', stderr: `fake dsh: unknown repo ${target}`, cancelled: false }
       const def = commit !== undefined ? repo.byCommit?.[commit] : undefined
@@ -398,7 +401,11 @@ vi.mock('../src/dsh-cli.ts', () => {
       writeDep(repo.name, existingUrl ?? target)
       writePkg(repo.name, def?.manifest ?? repo.manifest, def?.artifacts ?? repo.artifacts)
       const nextCommit = commit ?? repo.lockCommit
-      if (nextCommit !== undefined) writeLockCommit(repoKey.replace(/^github:/, ''), nextCommit)
+      if (nextCommit !== undefined) {
+        const repo = repoKey.slice('github:'.length)
+        if (subpath === undefined) writeLockCommit(repo, nextCommit)
+        else writeGitLockCommit(`https://github.com/${repo}.git`, nextCommit, subpath)
+      }
       // `dsh plugin add` writes the bundle row on this path too — that is
       // where #339 came from, a github-sourced install whose build was
       // blocked. Consuming the flag only in the npm branch below let the
@@ -589,6 +596,7 @@ vi.mock('../src/dsh-cli.ts', () => {
   }
   return {
     TARGET_RE: /^[A-Za-z0-9@:./_#+~^=-]+$/,
+    acceptsManagedAddTarget,
     BOOT_ID: 'test-boot',
     progress: {
       active: false, target: '', startedAt: 0, lastLine: '',
@@ -2137,6 +2145,62 @@ describe('install flow', () => {
     expect(r.status).toBe(200)
     expect(hot.mounts).toContain('dsh-loop')
     expect(Date.now() - started).toBeLessThan(2000)
+  })
+
+  it('does not adopt or report as live a loader entry whose fiber is disposed or failed (#1317)', async () => {
+    // cordis-plugin-loader keeps the disposed Fiber object on `entry.fiber`
+    // (uid: null, state: 4) instead of clearing it to undefined. Treating
+    // `entry.fiber !== undefined` as live falsely adopted the stopped row on
+    // reinstall and reported the plugin live while it never ran.
+    bed.dispose()
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    bed = createTestbed({ hostReplayWaitMs: 0 })
+    bed.loaderEntries.push({
+      options: { id: 'dsh-loop', name: 'dsh-loop', disabled: true } as never,
+      fiber: { uid: null, state: 4 },
+      update: vi.fn(),
+    })
+    hot.failNext = true
+    const r = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
+    expect(r.status).toBe(200)
+    expect(r.json.hot).toBe(false)
+    expect(r.json.activation['dsh-loop'].state).not.toBe('live')
+    // Consuming `failNext` proves the route attempted a fresh hotMount rather
+    // than adopting the disposed loader entry.
+    expect(hot.failNext).toBe(false)
+  })
+
+  it('waits for the profile watcher to drop the uninstalled entry before uninstall returns (#1317)', async () => {
+    bed.dispose()
+    fake.repos['github:o/dsh-patchy'] = {
+      name: 'dsh-patchy',
+      manifest: { dsh: { bundle: { patch: './cordis.patch.yml' } }, main: 'lib/index.js' },
+      artifacts: ['lib/index.js', 'cordis.patch.yml'],
+    }
+    bed = createTestbed({ hostReplayWaitMs: 2000 })
+    const hostEntry = {
+      options: { id: 'dsh-patchy', name: 'dsh-patchy' } as never,
+      fiber: { uid: 7, state: 2 } as { uid: number | null; state: number },
+      update: vi.fn(async (next: { disabled?: boolean | null }) => {
+        if (next.disabled === true) hostEntry.fiber = { uid: null, state: 4 }
+      }),
+    }
+    bed.loaderEntries.push(profileHmr(), hostEntry)
+    const installed = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-patchy' })
+    expect(installed.status).toBe(200)
+    let dropped = false
+    const dropTimer = setTimeout(() => {
+      const idx = bed.loaderEntries.indexOf(hostEntry)
+      if (idx !== -1) bed.loaderEntries.splice(idx, 1)
+      dropped = true
+    }, 350)
+    try {
+      const removed = await bed.dispatch('POST', '/dsh-market/uninstall', { name: 'dsh-patchy' })
+      expect(removed.status).toBe(200)
+      expect(dropped).toBe(true)
+    } finally {
+      clearTimeout(dropTimer)
+    }
   })
 
   it('reports restart only when the host replay itself failed (#551)', async () => {
@@ -3821,6 +3885,118 @@ describe('update flow — no npm publishing required', () => {
     expect(after.dsh?.profile?.bundles).toContain('dsh-loop')
   })
 
+  it('infers a drifted release-age blocker on RESOLUTION_POLICY_VIOLATIONS_UNHANDLED and holds further Desktop updates (#1323)', async () => {
+    // Real #1323 failure: package.json drifted to a young release
+    // (dsh-connect-workbuddy@5.32.0) while pnpm-lock.yaml still pins 5.31.6.
+    // Updating another mature plugin fails at remove with
+    // ERR_PNPM_RESOLUTION_POLICY_VIOLATIONS_UNHANDLED and refusalCode
+    // 'operation-error'. The market must infer the blocker from the drift +
+    // registry publish time, surface PROFILE_RELEASE_BLOCKED immediately, hold
+    // subsequent updates without touching pnpm, and release once drift is fixed.
+    advanceNpmLatest('1.2.0')
+    const now = Date.now()
+    const publishedAt = new Date(now - 19 * 3_600_000).toISOString()
+    const expectedReadyAt = new Date(Date.parse(publishedAt) + 24 * 3_600_000).toISOString()
+    const seeded = readManifestAt(fake.profileDir)
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      ...seeded,
+      dependencies: { ...seeded.dependencies, 'dsh-connect-workbuddy': '5.32.0' },
+      dsh: { ...seeded.dsh, profile: { ...seeded.dsh?.profile, bundles: ['dsh-loop'] } },
+    }))
+    writeFileSync(join(fake.profileDir, 'pnpm-lock.yaml'), [
+      "lockfileVersion: '9.0'",
+      'importers:',
+      '  .:',
+      '    dependencies:',
+      '      dsh-loop:',
+      '        specifier: ^1.0.0',
+      '        version: 1.0.0',
+      '      dsh-connect-workbuddy:',
+      '        specifier: 5.31.6',
+      '        version: 5.31.6',
+      'packages:',
+      '  dsh-loop@1.0.0: {}',
+      '  dsh-connect-workbuddy@5.31.6: {}',
+    ].join('\n'))
+
+    const prevFetch = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn((input: unknown, init?: RequestInit) => {
+      const url = String(input)
+      if (/^https:\/\/registry\.(?:npmjs\.org|npmmirror\.com)\/dsh-connect-workbuddy$/.test(url)) {
+        return Promise.resolve(new Response(JSON.stringify({
+          'dist-tags': { latest: '5.32.0' },
+          versions: { '5.31.6': {}, '5.32.0': {} },
+          time: {
+            '5.31.6': new Date(now - 5 * 24 * 3_600_000).toISOString(),
+            '5.32.0': publishedAt,
+          },
+        }), { status: 200 }))
+      }
+      return prevFetch(input as RequestInfo, init)
+    }))
+
+    const adds: string[][] = []
+    bed.dispose()
+    bed = createTestbed({}, {
+      runPlugin: async (_profile, args) => {
+        if (args[0] === 'add') {
+          adds.push(args)
+          const manifestPath = join(fake.profileDir, 'package.json')
+          const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { dsh?: { profile?: { bundles?: string[] } } }
+          manifest.dsh!.profile!.bundles = []
+          writeFileSync(manifestPath, JSON.stringify(manifest))
+          return {
+            exitCode: 1, timedOut: false, stdout: '', cancelled: false, wroteNothing: true,
+            stderr: '[ERR_PNPM_RESOLUTION_POLICY_VIOLATIONS_UNHANDLED] 1 resolution-policy violation was produced but no handleResolutionPolicyViolations callback was wired to react to them.',
+            refusalCode: 'operation-error',
+          }
+        }
+        return { exitCode: 0, timedOut: false, stdout: '', stderr: '', cancelled: false }
+      },
+      acceptsMarketPnpmFlags: false,
+      probePnpm: () => Promise.resolve(true),
+      provisionPnpm: () => Promise.resolve({ ok: true }),
+      cancelActive: () => false,
+    })
+
+    const first = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+    expect(first.status).toBe(502)
+    expect(first.json).toMatchObject({
+      failureCode: 'PROFILE_RELEASE_BLOCKED',
+      profileBlocked: { name: 'dsh-connect-workbuddy', version: '5.32.0', readyAt: expectedReadyAt },
+    })
+    expect(String(first.json.error)).toContain('dsh-connect-workbuddy@5.32.0')
+    expect(adds).toHaveLength(1)
+    // Dropped bundle row is still restored.
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles).toContain('dsh-loop')
+
+    // Listed updates immediately flip to the #1252 wait state.
+    const listed = await bed.dispatch('GET', '/dsh-market/updates?force=1')
+    expect(listed.json.updates['dsh-loop']).toMatchObject({
+      updateAvailable: false,
+      profileBlocked: { name: 'dsh-connect-workbuddy', version: '5.32.0', readyAt: expectedReadyAt },
+    })
+
+    // Second click stops at the gate without invoking pnpm.
+    const second = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+    expect(second.status).toBe(409)
+    expect(second.json).toMatchObject({
+      failureCode: 'PROFILE_RELEASE_BLOCKED',
+      profileBlocked: { name: 'dsh-connect-workbuddy', version: '5.32.0', readyAt: expectedReadyAt },
+    })
+    expect(adds).toHaveLength(1)
+
+    // Aligning package.json back with pnpm-lock.yaml releases the hold immediately.
+    const current = readManifestAt(fake.profileDir)
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      ...current,
+      dependencies: { ...current.dependencies, 'dsh-connect-workbuddy': '5.31.6' },
+    }))
+    const afterFix = await bed.dispatch('GET', '/dsh-market/updates')
+    expect(afterFix.json.updates['dsh-loop']).toMatchObject({ updateAvailable: true })
+    expect(afterFix.json.updates['dsh-loop'].profileBlocked).toBeUndefined()
+  })
+
   it('answers RESTART_REQUIRED, keeps the dropped row, and says what to do when the host wants a restart first (#1253)', async () => {
     advanceNpmLatest('1.2.0')
     const seeded = readManifestAt(fake.profileDir)
@@ -4748,42 +4924,61 @@ describe('update flow — no npm publishing required', () => {
     expect(readFileSync(join(fake.profileDir, 'pnpm-lock.yaml'), 'utf8')).toContain(NEW)
   })
 
-  it('does not offer a rollback that the real CLI cannot execute for a github subpath', async () => {
-    const OLD = 'a'.repeat(40)
-    const NEW = 'b'.repeat(40)
-    const target = 'github:m/mono#path:/packages/plug-a'
-    fake.repos[target] = {
-      name: 'plug-a', manifest: { dsh: {}, main: 'index.js' }, artifacts: ['index.js'],
-    }
-    expect((await bed.dispatch('POST', '/dsh-market/install', {
-      url: 'https://github.com/m/mono/tree/main/packages/plug-a',
-    })).status).toBe(200)
-    writeFileSync(join(fake.profileDir, 'pnpm-lock.yaml'), `lockfileVersion: 9\n  resolution: {tarball: https://codeload.github.com/m/mono/tar.gz/${OLD}}\n`)
-    const hostPeerDir = join(fake.profileDir, 'node_modules', '@deepseek-ai', 'dsh-settings')
-    mkdirSync(hostPeerDir, { recursive: true })
-    writeFileSync(join(hostPeerDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-settings', version: '0.1.0-rc.6' }))
-    fake.repos[target] = {
-      name: 'plug-a',
-      manifest: {
-        dsh: {},
-        main: 'index.js',
-        peerDependencies: { '@deepseek-ai/dsh-settings': '^0.1.0-rc.7' },
-      },
-      artifacts: ['index.js'],
-      lockCommit: NEW,
-    }
-
-    const updated = await bed.dispatch('POST', '/dsh-market/update', { name: 'plug-a' })
-
-    expect(updated.status).toBe(200)
-    expect(updated.json.compatibility).toMatchObject({
-      code: 'soft-incompatible',
-      rollbackUnavailable: expect.stringMatching(/subpath.*unavailable/i),
+  it('hands desktop the new commit and the same GitHub subdirectory on a market update', async () => {
+    const old = 'a'.repeat(40)
+    const next = 'b'.repeat(40)
+    const spec = (commit: string) => `github:m/mono#${commit}&path:/packages/editor`
+    const before = { name: 'editor', manifest: { name: 'editor', version: '1.0.0', dsh: {}, main: 'index.js' }, artifacts: ['index.js'] }
+    fake.repos[spec(old)] = before
+    fake.repos[spec(next)] = { ...before, manifest: { ...before.manifest, version: '1.1.0' } }
+    await runDshPlugin('web', ['add', spec(old)])
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(`001e# service=git-upload-pack\n00000155${next} HEAD\0multi_ack\n0000`)))
+    bed.dispose()
+    bed = createTestbed({}, {
+      runPlugin: runDshPlugin,
+      acceptsMarketPnpmFlags: false,
+      probePnpm: async () => true,
+      provisionPnpm: async () => ({ ok: true }),
+      cancelActive: () => false,
     })
-    expect(String(updated.json.compatibility.rollbackUnavailable)).toContain(OLD)
-    expect(String(updated.json.compatibility.rollbackUnavailable)).toContain(' / ')
-    expect(updated.json.compatibility.rollbackId).toBeUndefined()
-    expect(fake.calls.flat().some(arg => arg.includes(`${OLD}&path:`))).toBe(false)
+    const updated = await bed.dispatch('POST', '/dsh-market/update', { name: 'editor' })
+    expect(updated.status, JSON.stringify(updated.json)).toBe(200)
+    expect(fake.calls.at(-1)).toEqual(['add', spec(next)])
+    expect(installedSpec('editor')).toBe(spec(next))
+  })
+
+  it.each(['partial write', 'network'])('restores a pinned GitHub subpackage after %s failure, then updates it from the market', async failure => {
+    const old = 'a'.repeat(40)
+    const latest = 'b'.repeat(40)
+    const target = 'github:m/mono#path:/packages/plug-a'
+    const pinned = `github:m/mono#${old}&path:/packages/plug-a`
+    const oldBuild = { name: 'plug-a', manifest: { name: 'plug-a', version: '1.0.0', dsh: {}, main: 'index.js' }, artifacts: ['index.js'], lockCommit: old }
+    fake.repos[target] = oldBuild
+    fake.repos[pinned] = oldBuild
+    expect((await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/m/mono/tree/main/packages/plug-a' })).status).toBe(200)
+    const manifestPath = join(fake.profileDir, 'package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    manifest.dependencies['plug-a'] = pinned
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+    const installed = join(fake.profileDir, 'node_modules', 'plug-a', 'package.json')
+    fake.repos[target] = { ...oldBuild, manifest: { ...oldBuild.manifest, version: '2.0.0' }, lockCommit: latest }
+    if (failure === 'network') {
+      fake.failNextAddStderrOnce = 'ERR_PNPM_FETCH_503 service unavailable'
+      fake.failNextAddStderrTimes = 2
+    } else {
+      fake.failAfterWriteStderrOnce = 'install stopped after materializing the new package'
+    }
+    const failed = await bed.dispatch('POST', '/dsh-market/update', { name: 'plug-a' })
+    expect(failed.status).toBe(502)
+    expect(fake.calls.at(-1)).toContain(pinned)
+    expect(installedSpec('plug-a')).toBe(pinned)
+    expect(JSON.parse(readFileSync(installed, 'utf8')).version).toBe('1.0.0')
+
+    const retried = await bed.dispatch('POST', '/dsh-market/update', { name: 'plug-a' })
+    expect(retried.status, JSON.stringify(retried.json)).toBe(200)
+    expect(installedSpec('plug-a')).toBe(target)
+    expect(JSON.parse(readFileSync(installed, 'utf8')).version).toBe('2.0.0')
+    expect(readFileSync(join(fake.profileDir, 'pnpm-lock.yaml'), 'utf8')).toContain(latest)
   })
 
   it('refuses an update while any agent is running, before pnpm is touched', async () => {
@@ -5740,7 +5935,7 @@ describe('update flow — no npm publishing required', () => {
       artifacts: ['lib/index.js'],
       lockCommit: NEW,
       byCommit: {
-        [OLD]: { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+        [OLD]: { manifest: { name: 'dsh-loop', version: '0.0.1', dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
       },
     }
 
@@ -5811,7 +6006,7 @@ describe('update flow — no npm publishing required', () => {
       artifacts: ['lib/index.js'],
       lockCommit: NEW,
       byCommit: {
-        [OLD]: { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+        [OLD]: { manifest: { name: 'dsh-loop', version: '0.0.1', dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
       },
     }
 

@@ -17,6 +17,7 @@ import css from '../../src/client/Market.module.css'
 import { DISMISSED_HOST_STORAGE_KEY, resetDismissedHostCache } from '../../src/client/dismissed-host.ts'
 import { downloadStatsText } from '../../src/client/download-stats.ts'
 import { FindResultView } from '../../src/client/FindPluginCard.tsx'
+import { CardShot, ScreenshotStrip, ThemeCover } from '../../src/client/MarketImages.tsx'
 import { createHostNavigation } from '../../src/client/host-navigation.ts'
 import { OperationsPanel } from '../../src/client/OperationsPanel.tsx'
 import { SEARCH_DELAY_MS } from '../../src/client/SearchInput.tsx'
@@ -3329,6 +3330,72 @@ describe('MarketSection (jsdom)', () => {
     const second = render(<GithubRoutedImg src={src} alt="shot" />)
     img = second.container.querySelector('img')!
     expect(img.src).toContain(`https://good.example/${src}`)
+  })
+
+  it.each([['card', CardShot], ['install dialog', ScreenshotStrip], ['theme cover', ThemeCover]] as const)(
+    'tries the configured raw routes before hiding a failed %s thumbnail (#1338)', async (_label, Surface) => {
+      const proxy = 'https://gh-proxy.example'
+      setGithubRoutes({ raw: [proxy, null] })
+      const original = 'https://raw.githubusercontent.com/alice/dsh-loop/main/demo.gif'
+      const plugin = { ...REGISTRY.plugins[0]!, screenshots: [original] }
+      const onOpen = vi.fn()
+      const { container } = render(<Surface plugin={plugin} onOpen={onOpen} t={props().t} />)
+      const image = () => container.querySelector('img')
+      await waitFor(() => expect(image()?.src).toContain('images.weserv.nl'))
+      expect(new URL(image()!.src).searchParams.get('n')).toBe('-1')
+      fireEvent.error(image()!)
+      expect(image()?.src).toBe(`${proxy}/${original}`)
+      fireEvent.click(image()!)
+      expect(onOpen).toHaveBeenCalledWith([original], 0)
+      fireEvent.error(image()!)
+      expect(image()?.src).toBe(original)
+      fireEvent.error(image()!)
+      expect(image()).toBeNull()
+    },
+  )
+
+  it('keeps a private thumbnail on its own host even after a load error (#1338)', () => {
+    setGithubRoutes({ raw: ['https://gh-proxy.example', null] })
+    const original = 'https://img.acme.internal/preview.png'
+    const plugin = { ...REGISTRY.plugins[0]!, source: { id: 'acme', label: { en: 'Acme', zh: 'Acme' } }, screenshots: [original] }
+    const { container } = render(<CardShot plugin={plugin} onOpen={vi.fn()} />)
+    const img = container.querySelector('img')!
+    expect(img.src).toBe(original)
+    fireEvent.error(img)
+    expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('honors route and external-image policy changes between thumbnail retries (#1338)', () => {
+    const first = 'https://first.example'
+    const replacement = 'https://replacement.example'
+    setGithubRoutes({ raw: [first, 'https://obsolete.example', null] })
+    const original = 'https://raw.githubusercontent.com/alice/dsh-loop/main/demo.png'
+    const plugin = { ...REGISTRY.plugins[0]!, screenshots: [original] }
+    const { container } = render(<CardShot plugin={plugin} onOpen={vi.fn()} />)
+    const image = () => container.querySelector('img')
+    fireEvent.error(image()!)
+    expect(image()?.src).toBe(`${first}/${original}`)
+    setGithubRoutes({ raw: [replacement, null] })
+    fireEvent.error(image()!)
+    expect(image()?.src).toBe(`${replacement}/${original}`)
+    try {
+      setOrgPolicy({ externalImages: false })
+      fireEvent.error(image()!)
+      expect(image()).toBeNull()
+    } finally {
+      setOrgPolicy(null)
+    }
+  })
+
+  it('keeps the default direct-only route from retrying full-size catalog images (#1338)', () => {
+    setGithubRoutes({ raw: [null] })
+    const original = 'https://raw.githubusercontent.com/alice/dsh-loop/main/demo.png'
+    const plugin = { ...REGISTRY.plugins[0]!, screenshots: [original] }
+    const { container } = render(<CardShot plugin={plugin} onOpen={vi.fn()} />)
+    const img = container.querySelector('img')!
+    expect(img.src).toContain('images.weserv.nl')
+    fireEvent.error(img)
+    expect(container.querySelector('img')).toBeNull()
   })
 
   it('routes the declared icon through raw candidates instead of connecting directly (#1078)', () => {
@@ -9526,6 +9593,47 @@ describe('per-tab search boxes', () => {
     expect(source).toMatch(/const THEME_PREVIEW_PROBE_LIMIT = 3/)
   })
 
+  it('uses the raw mirror for README geometry within the original probe deadline (#1338)', async () => {
+    vi.useFakeTimers()
+    try {
+      const proxy = 'https://gh-proxy.example'
+      setGithubRoutes({ raw: [proxy, null] })
+      const original = 'https://raw.githubusercontent.com/carol/whale-skin/HEAD/docs/theme-preview.png'
+      const readme = '## Screenshots\n![Theme preview](docs/theme-preview.png)\n![Other screenshot](docs/other.png)'
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(readme)))
+      const attempts: string[] = []
+      class ProbeImage {
+        naturalWidth = 400
+        naturalHeight = 240
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        set src(url: string) {
+          attempts.push(url)
+          if (new URL(url).hostname === 'images.weserv.nl') {
+            window.setTimeout(() => this.onerror?.(), 5_500)
+          } else if (url === `${proxy}/${original}`) {
+            queueMicrotask(() => this.onload?.())
+          }
+          // The second mirror image never responds.
+        }
+      }
+      vi.stubGlobal('Image', ProbeImage)
+      const onOpen = vi.fn()
+      render(<ThemeCover plugin={REGISTRY.plugins[2]!} onOpen={onOpen} t={props().t} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      expect(attempts.map(url => new URL(url).searchParams.get('h'))).toEqual(['240', '240'])
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_500) })
+      expect(attempts).toContain(`${proxy}/${original}`)
+      expect(screen.getByText(en.themePreviewLoading)).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+      const cover = screen.getByRole('button', { name: `${en.themePreview} whale-skin` })
+      fireEvent.click(cover)
+      expect(onOpen).toHaveBeenCalledWith([original], 0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('fills a missing theme cover from README and chooses the complete landscape screenshot', async () => {
     const logo = 'https://raw.githubusercontent.com/carol/whale-skin/HEAD/assets/logo.png'
     const fragment = 'https://raw.githubusercontent.com/carol/whale-skin/HEAD/assets/settings-screenshot.png'
@@ -12248,6 +12356,40 @@ describe('recently added Discover row (#780)', () => {
     }
   })
 
+  it('hides AI recommendations while a filter, search, or non-default sort is active, and restores them on default view (#1335)', async () => {
+    localStorage.setItem('dshm-ai-recommend', JSON.stringify({
+      selectionVersion: 2,
+      urls: ['https://github.com/o/recent-high'],
+      at: '2026-12-01T00:00:00.000Z',
+    }))
+    try {
+      stubFetch({ '/dsh-market/registry': registry() })
+      render(<MarketSection {...props()} />)
+      await screen.findByRole('region', { name: en.recTitle })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Tools' }))
+      expect(screen.queryByRole('region', { name: en.recTitle })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /^All \(\d/ }))
+      await screen.findByRole('region', { name: en.recTitle })
+
+      const search = screen.getByPlaceholderText(en.searchPh)
+      fireEvent.change(search, { target: { value: 'recent-high' } })
+      fireEvent.keyDown(search, { key: 'Enter' })
+      await waitFor(() => expect(screen.queryByRole('region', { name: en.recTitle })).toBeNull())
+      fireEvent.change(search, { target: { value: '' } })
+      await screen.findByRole('region', { name: en.recTitle })
+
+      fireEvent.click(screen.getByRole('button', { name: en.filter }))
+      fireEvent.click(screen.getByRole('menuitem', { name: en.sortStars }))
+      expect(screen.queryByRole('region', { name: en.recTitle })).toBeNull()
+      fireEvent.click(screen.getByRole('menuitem', { name: en.sortDownloads }))
+      await screen.findByRole('region', { name: en.recTitle })
+      fireEvent.click(screen.getByRole('button', { name: en.filter }))
+    } finally {
+      localStorage.removeItem('dshm-ai-recommend')
+    }
+  })
+
   it('hides an empty recent selection, including when its only recent entry is hidden', async () => {
     stubFetch({ '/dsh-market/registry': registry([entry('old-only', 100, 1, daysAgo(8))]) })
     render(<MarketSection {...props()} />)
@@ -13314,6 +13456,91 @@ describe('OwnerAvatar icon', () => {
 })
 
 describe('interrupted updates at startup (#1167)', () => {
+  it('can dismiss a stopped recovery after a failure without changing other tasks (#1333)', async () => {
+    const report = {
+      id: 'profile-start', revision: 2, checking: false,
+      entries: [
+        { name: 'removed-plugin', state: 'abandoned', repairId: 'repair-1' },
+        { name: 'legacy-plugin', state: 'abandoned' },
+        { name: 'retrying-plugin', state: 'pending', cause: 'timeout' },
+      ],
+    }
+    const path = '/dsh-market/startup-repair/dismiss'
+    let attempts = 0
+    stubFetch({
+      '/dsh-market/status': { active: false, busy: false, boot: 'boot-1', installed: {}, pnpm: true, startupRepair: report },
+      [path]: () => ++attempts === 1 ? { __status: 503 } : {
+        ok: true, startupRepair: { ...report, revision: 3, entries: report.entries.slice(1) },
+      },
+    })
+    render(<MarketSection {...props()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Tasks.*Startup recovery/ }))
+    const panel = within(screen.getByRole('region', { name: en.startupRepairTitle }))
+    const button = panel.getByRole('button', { name: 'Clear record' })
+    fireEvent.click(button)
+    expect(await panel.findByRole('alert')).toBeTruthy()
+    expect(panel.getByText('removed-plugin')).toBeTruthy()
+    fireEvent.click(button)
+    await waitFor(() => expect(panel.queryByText('removed-plugin')).toBeNull())
+    expect(panel.queryByRole('alert')).toBeNull()
+    expect(panel.queryByRole('button')).toBeNull()
+    expect(panel.getByText('legacy-plugin')).toBeTruthy()
+    expect(panel.getByText('retrying-plugin')).toBeTruthy()
+    expect(fetchCalls.filter(call => call.path === path)).toEqual(Array(2).fill({
+      path, method: 'POST', body: { name: 'removed-plugin', repairId: 'repair-1' },
+    }))
+  })
+
+  it('refreshes Tasks when a new host boot answers a dismiss from the old panel (#1333)', async () => {
+    const staleReport = { id: 'boot-1', revision: 5, checking: false, entries: [{ name: 'old-plugin', state: 'abandoned', repairId: 'old-id' }] }
+    const newReport = { id: 'boot-2', revision: 1, checking: false, entries: [] }
+    let restarted = false
+    stubFetch({
+      '/dsh-market/status': () => ({
+        active: false, busy: false, pnpm: true, installed: {}, boot: restarted ? 'boot-2' : 'boot-1',
+        startupRepair: restarted ? newReport : staleReport,
+      }),
+      '/dsh-market/startup-repair/dismiss': () => {
+        restarted = true
+        return { ok: true, startupRepair: newReport }
+      },
+    })
+    render(<MarketSection {...props()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Tasks.*Startup recovery/ }))
+    const statusReads = () => fetchCalls.filter(call => call.path === '/dsh-market/status').length
+    const initialReads = statusReads()
+    fireEvent.click(screen.getByRole('button', { name: en.startupRepairClear }))
+    await waitFor(() => expect(screen.queryByText('old-plugin')).toBeNull())
+    expect(statusReads()).toBe(initialReads + 1)
+  })
+
+  it('keeps a newer startup report when a dismiss reply arrives late (#1333)', async () => {
+    vi.useFakeTimers()
+    try {
+      const oldReport = { id: 'boot-1', revision: 2, checking: true, entries: [{ name: 'old-plugin', state: 'abandoned', repairId: 'old-id' }] }
+      const newReport = { id: 'boot-2', revision: 1, checking: false, entries: [{ name: 'new-plugin', state: 'abandoned', repairId: 'new-id' }] }
+      let currentReport = oldReport
+      const baseFetch = stubFetch({ '/dsh-market/status': () => ({ active: false, busy: false, boot: currentReport.id, pnpm: true, installed: {}, startupRepair: currentReport }) })
+      const delayed = Promise.withResolvers<Response>()
+      vi.stubGlobal('fetch', (input: unknown, init?: RequestInit) => String(input).endsWith('/startup-repair/dismiss')
+        ? delayed.promise : baseFetch(input, init))
+      render(<MarketSection {...props()} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      fireEvent.click(screen.getByRole('button', { name: /Tasks.*Startup recovery/ }))
+      const button = screen.getByRole('button', { name: en.startupRepairClear }) as HTMLButtonElement
+      fireEvent.click(button)
+      expect(button.disabled).toBe(true)
+      currentReport = newReport
+      await act(async () => { await vi.advanceTimersByTimeAsync(2200) })
+      expect(screen.getByText('new-plugin')).toBeTruthy()
+      await act(async () => { delayed.resolve(Response.json({ ok: true, startupRepair: { ...oldReport, revision: 3, entries: [] } })) })
+      expect(screen.getByText('new-plugin')).toBeTruthy()
+      expect((screen.getByRole('button', { name: en.startupRepairClear }) as HTMLButtonElement).disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps successful outcomes in the panel without a recovery badge', async () => {
     stubFetch({
       '/dsh-market/status': {

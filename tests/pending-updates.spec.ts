@@ -12,6 +12,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
+import { withIdleProfile, withIdleProfileAsync } from '../src/pending-checkout-links.ts'
 import {
   DeadlineExceeded,
   PendingUpdateJournal,
@@ -65,6 +67,50 @@ function manager(installBundle: (spec: string) => Promise<{ application: string 
 afterEach(() => {
   vi.useRealTimers()
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('the desktop profile writer during a market overlay (#1328)', () => {
+  it('holds the host lock until the asynchronous write settles and allows the next writer', async () => {
+    const dir = profile()
+    let finish!: () => void
+    const gate = new Promise<void>(resolve => { finish = resolve })
+    const write = withIdleProfileAsync(dir, async () => { await gate; return 'updated' })
+    try {
+      expect(readFileSync(join(dir, 'package.json.lock'), 'utf8')).toBe(`${process.pid}\n`)
+      const competingWrite = vi.fn()
+      expect(withIdleProfile(dir, competingWrite)).toBeNull()
+      expect(await withIdleProfileAsync(dir, competingWrite)).toBeNull()
+      expect(competingWrite).not.toHaveBeenCalled()
+    } finally {
+      finish()
+      await write
+    }
+    await expect(write).resolves.toBe('updated')
+    expect(withIdleProfile(dir, () => 'idle')).toBe('idle')
+  })
+
+  it('leaves a host writer alone and also checks its unfinished pnpm run under the lock', async () => {
+    const dir = profile()
+    const lock = join(dir, 'package.json.lock')
+    writeFileSync(lock, `${process.pid}\n`)
+    const write = vi.fn()
+    expect(await withIdleProfileAsync(dir, write)).toBeNull()
+    expect(readFileSync(lock, 'utf8')).toBe(`${process.pid}\n`)
+    rmSync(lock)
+
+    mkdirSync(join(dir, '.plugin-manager'))
+    writeFileSync(join(dir, '.plugin-manager', 'run.json'), JSON.stringify({ pid: process.pid, grouped: false }))
+    expect(await withIdleProfileAsync(dir, write)).toBeNull()
+    expect(write).not.toHaveBeenCalled()
+    expect(withIdleProfile(dir, () => 'released')).toBe('released')
+  })
+
+  it('releases the profile when the asynchronous write rejects', async () => {
+    const dir = profile()
+    const error = new Error('overlay failed')
+    await expect(withIdleProfileAsync(dir, () => Promise.reject(error))).rejects.toBe(error)
+    await expect(withIdleProfileAsync(dir, () => Promise.resolve('retried'))).resolves.toBe('retried')
+  })
 })
 
 describe('the pending-update journal', () => {
@@ -400,7 +446,8 @@ describe('repairing an update a previous start interrupted', () => {
       expect(report.failed).toHaveLength(1)
     }
     // The start that reaches the cap still tried.
-    await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+    const finalAttempt = await repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+    expect(finalAttempt.abandoned).toEqual(['example'])
     expect(service.installBundle).toHaveBeenCalledTimes(MAX_AUTO_REPAIR_ATTEMPTS)
 
     service.installBundle.mockClear()
@@ -409,6 +456,46 @@ describe('repairing an update a previous start interrupted', () => {
     expect(service.installBundle).not.toHaveBeenCalled()
     expect(report.failed).toMatchObject([{ name: 'example', reason: expect.stringContaining('重新安装') }])
     expect(journal.list()).toMatchObject([{ name: 'example', attempts: MAX_AUTO_REPAIR_ATTEMPTS }])
+  })
+
+  it('logs an exhausted legacy repair only once across starts and dismisses just that update (#1333)', async () => {
+    const dir = profile()
+    const journal = PendingUpdateJournal.forProfile(dir)
+    const input = { profile: 'desktop', name: 'example', from: '1.0.0', to: '2.0.0', spec: 'example@2.0.0' }
+    const old = journal.begin(input)
+    for (let i = 0; i < MAX_AUTO_REPAIR_ATTEMPTS; i++) journal.bump(old.id)
+    const service = manager(async () => ({ application: 'failed' }))
+    const start = () => repairInterruptedUpdates({ profile: 'desktop', profileDirectory: dir, manager: service })
+    const log = join(dir, '.dsh-market', 'log.ndjson')
+    configurePersistentLog(log)
+    try {
+      expect((await start()).abandoned).toEqual(['example'])
+      expect((await start()).abandoned).toEqual(['example'])
+      expect(readPersistentLog(log)).toHaveLength(1)
+      expect(service.installBundle).not.toHaveBeenCalled()
+      expect(journal.dismissAbandoned('other-profile', old.name, old.id)).toBe(false)
+      expect(journal.dismissAbandoned(input.profile, old.name, 'old-id')).toBe(false)
+      expect(journal.dismissAbandoned(input.profile, old.name, old.id)).toBe(true)
+      expect((await start()).abandoned).toEqual([])
+      expect(journal.list()).toEqual([])
+      expect(service.installBundle).not.toHaveBeenCalled()
+    } finally {
+      configurePersistentLog(null)
+    }
+  })
+
+  it('gives a fresh update its own retry budget and protects it from an old dismissal', () => {
+    const journal = PendingUpdateJournal.forProfile(profile())
+    const input = { profile: 'desktop', name: 'example', from: '1.0.0', to: '2.0.0', spec: 'example@2.0.0' }
+    const old = journal.begin(input)
+    expect(journal.dismissAbandoned(input.profile, old.name, old.id)).toBe(false)
+    for (let i = 0; i < MAX_AUTO_REPAIR_ATTEMPTS; i++) journal.bump(old.id)
+    const fresh = journal.begin(input)
+    expect(fresh.id).not.toBe(old.id)
+    expect(fresh.attempts).toBe(0)
+    for (let i = 0; i < MAX_AUTO_REPAIR_ATTEMPTS; i++) journal.bump(fresh.id)
+    expect(journal.dismissAbandoned(input.profile, old.name, old.id)).toBe(false)
+    expect(journal.list().map(entry => entry.id)).toEqual([fresh.id])
   })
 })
 

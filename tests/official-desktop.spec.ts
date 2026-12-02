@@ -52,7 +52,7 @@ const name = at === -1 ? spec : spec.slice(0, at)
 const version = at === -1 ? '0.0.0' : spec.slice(at + 1)
 const pkg = join(${JSON.stringify(dir)}, 'node_modules', name)
 mkdirSync(pkg, { recursive: true })
-writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, version }))
+writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, version, dsh: { bundle: { patch: 'cordis.patch.yml' } } }))
 `
   return { command: process.execPath, args: ['-e', body], env: {} }
 }
@@ -179,11 +179,36 @@ describe('official Electron profile runtime', () => {
     setActiveRegion('china')
     const service = manager()
     const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
-    for (const target of ['example', 'example@2.0.0', 'example@1.0.0']) {
+    for (const target of ['example', 'example@2.0.0', 'example@1.0.0', `github:o/r#${'a'.repeat(40)}&path:/packages/example`]) {
       await expect(runtime.runPlugin('desktop', ['add', target])).resolves.toMatchObject({ exitCode: 0 })
       expect(service.installBundle).toHaveBeenLastCalledWith(target, {
         requestId: expect.any(String), registry: routesFor('china', {}).npmRegistry,
       })
+    }
+    await runtime.dispose()
+  })
+
+  it.each([false, true])('reinstalls only an unambiguous GitHub subdirectory (duplicate = %s)', async duplicate => {
+    const dir = profile()
+    const target = 'github:o/mono#path:/plugins/editor'
+    const pin = `github:o/mono#${'a'.repeat(40)}&path:/plugins/editor`
+    const dependencies = {
+      '@example/editor': pin,
+      '@example/other': 'github:o/mono#path:/plugins/other',
+      ...(duplicate ? { alias: pin } : {}),
+    }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies }))
+    const service = manager()
+    service.installBundle.mockResolvedValueOnce({ application: 'failed', error: { code: 'already-installed' } })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    const result = await runtime.runPlugin('desktop', ['add', target])
+    if (duplicate) {
+      expect(result.exitCode).not.toBe(0)
+      expect(service.removeBundle).not.toHaveBeenCalled()
+    } else {
+      expect(result.exitCode).toBe(0)
+      expect(service.removeBundle.mock.calls.map(([name]) => name)).toEqual(['@example/editor'])
+      expect(service.installBundle.mock.calls.map(([spec]) => spec)).toEqual([target, target])
     }
     await runtime.dispose()
   })
@@ -432,17 +457,22 @@ describe('official Electron profile runtime', () => {
     }
   })
 
-  it('overlays the market with the host pnpm and never removes it (#982, #900)', async () => {
+  it.each([false, true])('overlays the market with the host pnpm and never removes it (updateBundle available: %s)', async canUpdate => {
     const dir = profile()
     installed(dir, 'dshmarket', '1.66.36')
-    const service = manager()
+    const updateBundle = vi.fn()
+    const service = {
+      ...manager(),
+      ...(canUpdate ? { updateBundle, listBundles: async () => [{ name: 'dshmarket', version: '1.66.36', update: 'registry' as const }] } : {}),
+    }
     service.installBundle.mockResolvedValueOnce({ application: 'failed', error: { code: 'already-installed' } })
     const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir, hostPnpmThatAdds(dir))
     try {
       const result = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.66.48'])
       expect(result.exitCode).toBe(0)
       expect(service.removeBundle).not.toHaveBeenCalled()
-      expect(service.installBundle).toHaveBeenCalledTimes(1)
+      expect(updateBundle).not.toHaveBeenCalled()
+      expect(service.installBundle).toHaveBeenCalledTimes(canUpdate ? 0 : 1)
       expect(JSON.parse(readFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), 'utf8')).version).toBe('1.66.48')
     } finally {
       await runtime.dispose()
