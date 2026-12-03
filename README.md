@@ -7,10 +7,10 @@
 English | [中文](README.zh.md)
 > **This is a modified fork.** Changes over upstream:
 >
-> - Plugin ↔ host version compatibility is **pre-computed** by GitHub Actions and read by the browser directly from [conch-6/dsh-compat-data](https://github.com/conch-6/dsh-compat-data) (via jsDelivr) — the server no longer computes it per request.
-> - Synced to upstream `v1.85.2`.
+> - Plugin ↔ host compatibility is pre-computed by GitHub Actions and read by the browser directly from [conch-6/dsh-compat-data](https://github.com/conch-6/dsh-compat-data) (via jsDelivr) — the server no longer computes it per request.
+> - Synced to upstream `v1.86.0`.
 >
-> Install: add this repo URL as a plugin source in DSH, or install locally from a clone — both work the same as the upstream package.
+> Install: add this repo URL as a plugin source in DSH, or install locally from a clone — both work like the upstream package.
 
 
 [![npm](https://img.shields.io/npm/v/dshmarket)](https://www.npmjs.com/package/dshmarket)
@@ -26,6 +26,11 @@ One-click themes: install, switch live, no restart.
 
 <!-- sponsors:start -->
 ## Sponsors
+
+> [Want to appear here?](mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship)
+
+<details open>
+<summary>Click to collapse</summary>
 
 <table>
 <tr>
@@ -45,6 +50,8 @@ One-click themes: install, switch live, no restart.
 <td>Thanks to <strong>HuaLongAI</strong> for sponsoring this project!<br>HuaLongAI is a stable, efficient API relay service focused on Codex, DeepSeek and Claude models: 100% direct from official sources, never diluted, highly available, with average SLA above 99.2%. Billing is transparent, with token-level bills you can verify line by line, and enterprise contracts and invoices are supported. <a href="https://dsh-market.hualong-ai.com/">Sign up here for $2 of free credit</a></td>
 </tr>
 </table>
+
+</details>
 <!-- sponsors:end -->
 
 ## Install
@@ -260,18 +267,12 @@ DSHM_REGISTRY_URL=https://your-mirror.example/plugins.json dsh web
 
 </details>
 
-## Enterprise
+## Development & Enterprise
 
-For teams that want their own plugins next to the public catalog, or need the market locked down. All optional; with nothing configured the market behaves as before.
+Embedding `dsh-market` in a custom DSH app or deploying an internal enterprise plugin market (overlaying or replacing the public catalog, hiding specific plugins or sponsors, private npm/Git, offline bundles, and local development) requires no fork — just one `policy.json`. With nothing configured, nothing changes for ordinary users.
 
-- **Private catalogs**: add your own `plugins.json` by URL or file. Its plugins show on Discover with a source tag, and AI search and recommendations include them
-- **Private npm**: Verdaccio, Nexus, Artifactory and GitHub Packages through the profile's `.npmrc`; updates and changelogs work for private packages too
-- **Internal Git**: install from GitLab, Gitea and other Git hosts over https or ssh
-- **Offline bundles**: pack a catalog with its plugin files and import it on machines without npm access
-- **Policy file**: an administrator decides which catalogs load, what may be installed, which versions are pinned, and turns off telemetry, comments or outside images
-- **Same safety boundary**: only entries from loaded catalogs can be installed, and tokens never leave the server
-
-Setup, the full `policy.json` reference and examples: [ENTERPRISE.md](ENTERPRISE.md).
+- Developer integration, zero-fork recipes & local development: [DEVELOPMENT.md](DEVELOPMENT.md)
+- Full `policy.json`, private npm, internal Git & offline bundle reference: [ENTERPRISE.md](ENTERPRISE.md)
 
 <details>
 <summary>Theming the market panel (theme authors)</summary>
@@ -317,10 +318,6 @@ The market takes every color from the host's `--dsw-alias-*` design tokens, so a
 ```sh
 dsh plugin --profile web add @liustack/modlens
 ```
-
-## Business inquiries
-
-For partnerships, sponsorship or anything commercial: [fkysly@gmail.com](mailto:fkysly@gmail.com). Bugs and feature requests belong in issues, not email.
 
 ## License
 

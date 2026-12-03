@@ -5,12 +5,12 @@
 # dsh-market
 
 [English](README.md) | 中文
-> **这是一个修改版复刻。** 相对上游的改动：
+> **这是修改版复刻。** 相对上游的改动：
 >
-> - 插件与宿主版本的兼容性改为 **GitHub Actions 预先算好**，浏览器直接读 [conch-6/dsh-compat-data](https://github.com/conch-6/dsh-compat-data) 的数据（走 jsDelivr），服务器不再逐次计算。
-> - 已同步到上游 `v1.85.2`。
+> - 插件与宿主的版本兼容性改由 GitHub Actions 预计算，浏览器直读 [conch-6/dsh-compat-data](https://github.com/conch-6/dsh-compat-data)（经 jsDelivr），服务端不再每次现场计算。
+> - 已同步至上游 `v1.86.0`。
 >
-> 安装方式：在 DSH 里把这个仓库地址当插件源添加，或克隆到本地安装——和装官方包效果一样。
+> 安装：在 DSH 里把本仓库地址加为插件源，或克隆到本地安装，两种方式和官方包一样可用。
 
 
 [![npm](https://img.shields.io/npm/v/dshmarket)](https://www.npmjs.com/package/dshmarket)
@@ -26,6 +26,11 @@
 
 <!-- sponsors:start -->
 ## 赞助商
+
+> [想出现在这里？](mailto:fkysly@gmail.com?subject=dsh-market%20Sponsorship)
+
+<details open>
+<summary>点击折叠</summary>
 
 <table>
 <tr>
@@ -45,6 +50,8 @@
 <td>感谢 <strong>华龙算力（HuaLongAI）</strong> 赞助本项目！<br>HuaLongAI（华龙算力） 是一家稳定、高效的 API 中转服务商，主营 Codex 、Deepseek与 Claude 系列模型，100% 官方源直供、不掺假、高可用，平均SLA高于99.2%；计费透明，Token 级账单可逐笔核验，支持企业合同与发票，<a href="https://dsh-market.hualong-ai.com/">点击此处注册赠送2$专属使用额度</a></td>
 </tr>
 </table>
+
+</details>
 <!-- sponsors:end -->
 
 ## 安装
@@ -251,18 +258,12 @@ DSHM_REGISTRY_URL=https://your-mirror.example/plugins.json dsh web
 
 </details>
 
-## 企业
+## 开发与企业私有化接入
 
-适合想在公共目录之外加上自己的插件、或需要统一管控市场的团队。全部可选，什么都不配置时市场和以前一样。
+如果你在魔改版 DSH / 自研客户端中接入 `dsh-market`，或在企业内部搭建私有插件市场（在公共源上叠加或完全替换企业插件源、按黑名单隐藏插件、关闭赞助模块、接私有 npm/Git 与离线包，以及本地二次开发），无需 Fork，只需一份 `policy.json`；未配置时对普通用户完全无感。
 
-- **私有目录**：用 URL 或本地文件加上你们自己的 `plugins.json`，插件出现在「发现」页并标出来源，AI 搜索和推荐也会算进去
-- **私有 npm**：通过 profile 的 `.npmrc` 支持 Verdaccio、Nexus、Artifactory、GitHub Packages，私有包同样能查更新、看更新日志
-- **内网 Git**：从 GitLab、Gitea 等通过 https 或 ssh 安装
-- **离线包**：把目录和插件文件打成一个包，在访问不了 npm 的机器上导入安装
-- **策略文件**：管理员决定加载哪些目录、允许装什么、固定哪些版本，以及关闭遥测、评论或外部图片
-- **安全边界不变**：只能安装已加载目录里的插件，token 不会离开服务端
-
-配置方法、`policy.json` 完整说明和示例见 [ENTERPRISE.zh.md](ENTERPRISE.zh.md)。
+- 开发者接入、零 Fork 配置模板与本地开发指南：[DEVELOPMENT.zh.md](DEVELOPMENT.zh.md)
+- `policy.json`、私有 npm、内网 Git 与离线包完整手册：[ENTERPRISE.zh.md](ENTERPRISE.zh.md)
 
 <details>
 <summary>给市场面板做主题（主题作者）</summary>
@@ -308,10 +309,6 @@ DSHM_REGISTRY_URL=https://your-mirror.example/plugins.json dsh web
 ```sh
 dsh plugin --profile web add @liustack/modlens
 ```
-
-## 商务合作
-
-合作、赞助或其他商业事宜，请发邮件到 [fkysly@gmail.com](mailto:fkysly@gmail.com)。Bug 和功能建议请走 issue，不要发邮件。
 
 ## 许可
 

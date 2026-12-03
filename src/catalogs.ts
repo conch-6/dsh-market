@@ -154,14 +154,14 @@ export function catalogConfig(): CatalogConfig {
       if (!taken.has(entry.id)) extras.push(userSource(entry))
     }
   }
-  const active = extras.length > 0 || !policy.publicCatalog || policy.allow !== null || Object.keys(policy.pins).length > 0
+  const active = extras.length > 0 || !policy.publicCatalog || policy.allow !== null || policy.deny.length > 0 || Object.keys(policy.pins).length > 0
   return {
     policy,
     publicEnabled: policy.publicCatalog,
     extras,
     active,
     signature: JSON.stringify([
-      policy.publicCatalog, policy.allow, policy.pins,
+      policy.publicCatalog, policy.allow, policy.deny, policy.pins,
       extras.map(source => [source.id, source.url ?? null, source.file ?? null, source.headers]),
     ]),
   }
@@ -346,6 +346,47 @@ function digestOf(bytes: string): string {
   return createHash('sha1').update(bytes).digest('hex').slice(0, 16)
 }
 
+const MAX_CATALOG_REDIRECTS = 10
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+async function fetchCatalogWithOriginBoundHeaders(
+  url: string,
+  headers: Record<string, string>,
+  conditionalHeaders: Record<string, string>,
+  signal: AbortSignal,
+): Promise<{ res: Response; sameOrigin: boolean }> {
+  let currentUrl = url
+  const initialOrigin = new URL(url).origin
+  let allowCustomHeaders = true
+
+  for (let hop = 0; ; hop += 1) {
+    const hopHeaders = allowCustomHeaders ? { ...headers, ...conditionalHeaders } : {}
+    const res = await marketFetch(currentUrl, { signal, headers: hopHeaders, redirect: 'manual' })
+    if (!REDIRECT_STATUSES.has(res.status)) return { res, sameOrigin: allowCustomHeaders }
+
+    const location = res.headers.get('location')
+    if (location === null) return { res, sameOrigin: allowCustomHeaders }
+    void res.body?.cancel().catch(() => {})
+    if (hop >= MAX_CATALOG_REDIRECTS) throw new SourceFailure('http', 'too many redirects')
+
+    let nextUrl: URL
+    try {
+      nextUrl = new URL(location, currentUrl)
+    } catch {
+      throw new SourceFailure('http', String(res.status))
+    }
+    if (
+      (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:')
+      || nextUrl.username !== ''
+      || nextUrl.password !== ''
+    ) {
+      throw new SourceFailure('http', 'unsupported redirect')
+    }
+    if (nextUrl.origin !== initialOrigin) allowCustomHeaders = false
+    currentUrl = nextUrl.href
+  }
+}
+
 /**
  * Read one source. Throws a {@link SourceFailure} the caller turns into an
  * error shown for this source only.
@@ -391,25 +432,34 @@ async function readSource(
   const url = source.url!
   const stamp = `url:${url}:${digestOf(JSON.stringify(headers))}`
   const reusable = previous !== undefined && previous.stamp === stamp ? previous : undefined
-  const sent: Record<string, string> = { ...headers }
-  if (reusable?.etag != null) sent['if-none-match'] = reusable.etag
-  else if (reusable?.modified != null) sent['if-modified-since'] = reusable.modified
+  const conditionalHeaders: Record<string, string> = {}
+  if (reusable?.etag != null) conditionalHeaders['if-none-match'] = reusable.etag
+  else if (reusable?.modified != null) conditionalHeaders['if-modified-since'] = reusable.modified
   const controller = new AbortController()
   const deadline = setTimeout(() => {
     controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
   }, HEADERS_TIMEOUT_MS)
-  let res: Response
+  let fetched: { res: Response; sameOrigin: boolean }
   try {
-    res = await marketFetch(url, { signal: controller.signal, headers: sent })
+    fetched = await fetchCatalogWithOriginBoundHeaders(url, headers, conditionalHeaders, controller.signal)
   } finally {
     clearTimeout(deadline)
   }
-  if (res.status === 304 && reusable !== undefined) return { cached: reusable, secrets }
+  const { res, sameOrigin } = fetched
+  if (sameOrigin && res.status === 304 && reusable !== undefined) return { cached: reusable, secrets }
   if (res.status === 401 || res.status === 403) throw new SourceFailure('auth', String(res.status))
   if (!res.ok) throw new SourceFailure('http', String(res.status))
   const text = new TextDecoder().decode(await readBodyWhileProgressing(res, BODY_STALL_TIMEOUT_MS, 'the catalog'))
   return {
-    cached: remember(source, stamp, res.headers.get('etag'), res.headers.get('last-modified'), null, text, previous),
+    cached: remember(
+      source,
+      stamp,
+      sameOrigin ? res.headers.get('etag') : null,
+      sameOrigin ? res.headers.get('last-modified') : null,
+      null,
+      text,
+      previous,
+    ),
     secrets,
   }
 }
@@ -483,11 +533,48 @@ export async function loadExtra(source: ExtraSource, options: { fresh?: boolean;
 // ---------------------------------------------------------------------------
 // Merging and filtering.
 
-/** Whether the policy's `allow` list lets this entry be shown and installed. */
-export function entryAllowed(entry: Pick<RegistryPlugin, 'name' | 'npm'>, allow: readonly string[] | null): boolean {
-  if (allow === null) return true
+function repoKeyOf(entry: { name: string; owner?: string | null; url?: string | null }): string | null {
+  if (typeof entry.url === 'string' && entry.url !== '') {
+    try {
+      const parsed = new URL(entry.url)
+      if (parsed.hostname.toLowerCase() === 'github.com') {
+        const parts = parsed.pathname.split('/').filter(Boolean)
+        if (parts.length >= 2) return `${parts[0]}/${parts[1]!.replace(/\.git$/iu, '')}`
+      }
+    } catch { /* non-URL entry */ }
+  }
+  if (typeof entry.owner === 'string' && entry.owner.trim() !== '') {
+    return `${entry.owner.trim()}/${entry.name}`
+  }
+  return null
+}
+
+function patternMatchesEntry(
+  pattern: string,
+  names: readonly string[],
+  repoKey: string | null,
+): boolean {
+  if (names.some(name => globMatch(pattern, name))) return true
+  // Only match `owner/repo` when the pattern explicitly looks like a repo glob
+  // (contains `/` and is not an `@scope/pkg` npm pattern), so plain `a*` rules
+  // never accidentally match unrelated packages by repository owner.
+  if (repoKey !== null && pattern.includes('/') && !pattern.startsWith('@')) {
+    return globMatch(pattern, repoKey)
+  }
+  return false
+}
+
+/** Whether the policy's `allow` / `deny` lists let this entry be shown and installed. */
+export function entryAllowed(
+  entry: Pick<RegistryPlugin, 'name' | 'npm'> & { owner?: string | null; url?: string | null },
+  allow: readonly string[] | null,
+  deny: readonly string[] = [],
+): boolean {
   const names = [entry.name, typeof entry.npm === 'string' ? entry.npm : ''].filter(name => name !== '')
-  return allow.some(pattern => names.some(name => globMatch(pattern, name)))
+  const repoKey = repoKeyOf(entry)
+  if (deny.length > 0 && deny.some(pattern => patternMatchesEntry(pattern, names, repoKey))) return false
+  if (allow === null) return true
+  return allow.some(pattern => patternMatchesEntry(pattern, names, repoKey))
 }
 
 export interface MergeInput {
@@ -497,6 +584,8 @@ export interface MergeInput {
   /** In priority order: policy catalogs, then the user's. */
   extras: readonly { info: SourceInfo; registry: Registry | null }[]
   allow: readonly string[] | null
+  /** Glob patterns hidden and blocked even when allowed. */
+  deny?: readonly string[]
   /** The administrator's exact-version pins by npm package name. */
   pins?: Readonly<Record<string, string>>
 }
@@ -545,7 +634,8 @@ export function mergeSources(input: MergeInput): Registry {
     for (const [id, label] of Object.entries(registry?.categories ?? {})) categories[id] ??= label
   }
   const pins = input.pins ?? {}
-  const plugins = [...merged, ...publicPlugins].filter(plugin => entryAllowed(plugin, input.allow)).map(plugin => {
+  const deny = input.deny ?? []
+  const plugins = [...merged, ...publicPlugins].filter(plugin => entryAllowed(plugin, input.allow, deny)).map(plugin => {
     const pin = typeof plugin.npm === 'string' && Object.keys(pins).length > 0 ? pinnedVersion(plugin.npm, { pins } as Policy) : undefined
     // A pinned entry shows the pinned version, and says why.
     return pin === undefined ? plugin : { ...plugin, version: pin, pinned: pin }
