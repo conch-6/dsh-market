@@ -71,7 +71,7 @@ export function useMarketInstall(c: MarketInstallIn) {
   ): Promise<ServerQuery> => {
     const search = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) search.set(key, String(value))
-    return fetch(api('/dsh-market/catalog-query?' + search.toString()), { signal })
+    return fetch(api('/dsh-market/catalog-query') + '?' + search.toString(), { signal })
       .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<ServerQuery> })
   }, [])
 

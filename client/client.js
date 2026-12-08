@@ -13035,7 +13035,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const serverQuery = (0, react.useCallback)((params, signal) => {
 				const search = new URLSearchParams();
 				for (const [key, value] of Object.entries(params)) search.set(key, String(value));
-				return fetch(api("/dsh-market/catalog-query?" + search.toString()), { signal }).then((res) => {
+				return fetch(api("/dsh-market/catalog-query") + "?" + search.toString(), { signal }).then((res) => {
 					if (!res.ok) throw new Error(`HTTP ${res.status}`);
 					return res.json();
 				});
