@@ -8221,12 +8221,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		};
 		//#endregion
 		//#region src/client/discovery-scan.ts
-		// 兼容性结论由公开仓库预计算，浏览器直接读原始 JSON（jsDelivr 带 CORS）
-		const COMPAT_URL = "https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json";
-		const COMPAT_TTL_MS = 216e5;
 		const BATCH_SIZE = 64;
 		const BATCH_BYTES = 32640;
-		const UNAVAILABLE_RETRY_MS = 3e5;
+		const COMPAT_URL = "https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json";
 		const REQUEST_RETRY_MS = 3e4;
 		const MUTABLE_SOURCE_TTL_MS = 864e5;
 		const REVISION = /^[a-f0-9]{64}$/;
@@ -8307,18 +8304,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		function entryBytes(key, hint) {
 			const keyBytes = encoder.encode(JSON.stringify(key)).byteLength;
 			return keyBytes + 1 + (hint === void 0 ? 0 : keyBytes + encoder.encode(JSON.stringify(hint)).byteLength + 2);
-		}
-		function requestBody(entries) {
-			const packages = entries.filter((entry) => !entry.key.startsWith("https://")).map((entry) => entry.key);
-			const github = entries.filter((entry) => entry.key.startsWith("https://")).map((entry) => entry.key);
-			const versions = entries.filter((entry) => entry.npmVersion !== void 0).map((entry) => [entry.key, entry.npmVersion]);
-			const revisions = entries.filter((entry) => entry.githubRevision !== void 0).map((entry) => [entry.key, entry.githubRevision]);
-			return {
-				packages,
-				...github.length > 0 ? { entries: github } : {},
-				...versions.length > 0 ? { versions: Object.fromEntries(versions) } : {},
-				...revisions.length > 0 ? { githubRevisions: Object.fromEntries(revisions) } : {}
-			};
 		}
 		function readVerdict(value) {
 			if (value == null || ![
@@ -8404,24 +8389,31 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.compatPending = void 0;
 				this.snapshot = void 0;
 			}
+			/** 从公开仓库读取预计算的兼容性结论（一次加载，定时失效）。 */
 			loadCompat() {
-				this.compat ??= { loadedAt: 0, hostVersion: null, plugins: Object.create(null) };
+				this.compat ??= {
+					loadedAt: 0,
+					hostVersion: null,
+					plugins: Object.create(null)
+				};
 				if (this.compatPending !== void 0) return this.compatPending;
 				this.compatPending = (async () => {
 					try {
 						const response = await fetch(COMPAT_URL, { cache: "no-store" });
 						if (!response.ok) throw new Error(`HTTP ${response.status}`);
 						const body = await response.json();
-						if (body?.plugins == null || typeof body?.plugins !== "object" || Array.isArray(body.plugins)) throw new Error("Invalid compatibility data");
+						if (body?.plugins === null || typeof body?.plugins !== "object" || Array.isArray(body.plugins)) throw new Error("Invalid compatibility data");
 						this.compat = {
 							loadedAt: Date.now(),
 							hostVersion: typeof body.hostVersion === "string" ? body.hostVersion : null,
 							plugins: body.plugins
 						};
 					} catch {
-						this.compat.loadedAt = Date.now() - (COMPAT_TTL_MS - REQUEST_RETRY_MS);
+						this.compat.loadedAt = Date.now() - 2157e4;
 					}
-				})().finally(() => { this.compatPending = void 0; });
+				})().finally(() => {
+					this.compatPending = void 0;
+				});
 				return this.compatPending;
 			}
 			setEnabled(enabled) {
@@ -8699,8 +8691,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					return;
 				}
 				const compat = this.compat;
-				const hostChanged = compat.hostVersion !== null && compat.hostVersion !== this.hostVersion;
-				if (hostChanged) {
+				if (compat.hostVersion !== null && compat.hostVersion !== this.hostVersion) {
 					this.hostVersion = compat.hostVersion;
 					this.invalidate();
 				}
