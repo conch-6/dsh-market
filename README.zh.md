@@ -8,7 +8,7 @@
 > **这是修改版复刻。** 相对上游的改动：
 >
 > - 插件与宿主的版本兼容性改由 GitHub Actions 预计算，浏览器直读 [conch-6/dsh-compat-data](https://github.com/conch-6/dsh-compat-data)（经 jsDelivr），服务端不再每次现场计算。
-> - 已同步至上游 `v1.86.0`。
+> - 已同步至上游 `v1.86.1`。
 >
 > 安装：在 DSH 里把本仓库地址加为插件源，或克隆到本地安装，两种方式和官方包一样可用。
 

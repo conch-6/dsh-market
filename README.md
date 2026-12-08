@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 > **This is a modified fork.** Changes over upstream:
 >
 > - Plugin ↔ host compatibility is pre-computed by GitHub Actions and read by the browser directly from [conch-6/dsh-compat-data](https://github.com/conch-6/dsh-compat-data) (via jsDelivr) — the server no longer computes it per request.
-> - Synced to upstream `v1.86.0`.
+> - Synced to upstream `v1.86.1`.
 >
 > Install: add this repo URL as a plugin source in DSH, or install locally from a clone — both work like the upstream package.
 
