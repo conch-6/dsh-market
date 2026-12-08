@@ -63,6 +63,12 @@ interface CatalogPage {
   snapshot?: string
   page?: number
   pages?: number
+  /**
+   * Reference corpus from the host: catalog rows needed by installed/favorite/
+   * blocked lookups but not on this page. Merged into the page before it is
+   * published so the market's unchanged strict matchers keep working.
+   */
+  supplement?: RegistryPlugin[]
 }
 
 async function readCatalogPage(
@@ -273,66 +279,54 @@ export class DiscoveryScan {
 
   private async loadCatalog(): Promise<CatalogLoad> {
     const request = ++this.catalogRequest
-    // A retry resumes only missing pages. If the server restarted or discarded
-    // the snapshot, start once from a new catalog instead of mixing revisions.
-    for (let restart = 0; restart <= 1; restart++) {
-      let download = this.catalogDownload
-      if (download === undefined) {
-        const first = await readCatalogPage(0, undefined, sources => {
-          if (request === this.catalogRequest) noteSources(sources)
-        })
-        if (request !== this.catalogRequest) return 'superseded'
-        if (first === 'gone') {
-          this.setUnavailable()
-          return 'gone'
-        }
-        if (first === 'expired') throw new Error('the catalog changed while loading')
-        // Apply restrictions before publishing the first cards.
-        setOrgPolicy(first.policy)
-        download = { first, items: [first.registry.plugins] }
-        this.catalogDownload = download
-      }
-      const { first, items } = download
-      const pages = first.pages ?? 1
-      if (pages > 1 && this.catalog === null) {
-        this.catalogPreview = first.registry
-        this.update()
-      }
-      const missing = Array.from({ length: pages }, (_, page) => page).filter(page => items[page] === undefined)
-      let expired = false
-      for (let offset = 0; offset < missing.length; offset += 3) {
-        const batch = missing.slice(offset, offset + 3)
-        const results = await Promise.allSettled(batch.map(page => readCatalogPage(page, first.snapshot)))
-        if (request !== this.catalogRequest) return 'superseded'
-        for (const [index, result] of results.entries()) {
-          if (result.status === 'rejected') continue
-          if (result.value === 'gone') {
-            this.setUnavailable()
-            return 'gone'
-          }
-          if (result.value === 'expired') {
-            expired = true
-            continue
-          }
-          if (result.value.pages !== pages) throw new Error('the catalog page count changed while loading')
-          items[batch[index]!] = result.value.registry.plugins
-        }
-        if (expired) break
-        const failure = results.find(result => result.status === 'rejected')
-        if (failure?.status === 'rejected') throw failure.reason
-      }
-      if (expired) {
-        this.catalogDownload = undefined
-        continue
-      }
-      const host = first.hostVersion
-      this.catalogDownload = undefined
-      this.catalogPreview = null
-      this.setCatalog({ ...first.registry, plugins: items.flatMap(items => items ?? []) },
-        typeof host === 'string' || host === null ? host : undefined)
-      return 'loaded'
+    // Only the first page is downloaded now. Search/filter/sort/paging run on
+    // the host (GET /dsh-market/catalog-query); the page in `catalog` is just
+    // the reference set the strict installed/favorite/blocked matchers need,
+    // plus the host's `supplement` corpus for rows outside this page.
+    const first = await readCatalogPage(0, undefined, sources => {
+      if (request === this.catalogRequest) noteSources(sources)
+    })
+    if (request !== this.catalogRequest) return 'superseded'
+    if (first === 'gone') {
+      this.setUnavailable()
+      return 'gone'
     }
-    throw new Error('the catalog changed while loading')
+    if (first === 'expired') throw new Error('the catalog changed while loading')
+    setOrgPolicy(first.policy)
+    this.catalogDownload = undefined
+    this.catalogPreview = null
+    // Merge the reference corpus (dedup by url) into the page so every existing
+    // matcher sees the same rows it did when the full catalog was in the browser.
+    const seen = new Set<string>()
+    const merged: RegistryPlugin[] = []
+    for (const plugin of [...(first.supplement ?? []), ...first.registry.plugins]) {
+      if (seen.has(plugin.url)) continue
+      seen.add(plugin.url)
+      merged.push(plugin)
+    }
+    this.setCatalog({ ...first.registry, plugins: merged },
+      typeof first.hostVersion === 'string' || first.hostVersion === null ? first.hostVersion : undefined)
+    return 'loaded'
+  }
+
+  /**
+   * Add a queried page's entries to the compatibility scan. Called by the
+   * market after each server-side catalog query so the host-requirement badge
+   * resolves for newly loaded rows instead of staying on "loading".
+   */
+  ensureEntries(plugins: readonly RegistryPlugin[]): void {
+    let changed = false
+    for (const plugin of plugins) {
+      const described = describeEntry(plugin)
+      if (described === null || this.entries.has(described.key)) continue
+      const previous = this.entries.get(described.key)
+      this.entries.set(described.key,
+        previous?.fingerprint === described.fingerprint ? previous : described)
+      changed = true
+    }
+    if (!changed) return
+    this.markOversizedEntries()
+    this.update()
   }
 
   private setCatalog(catalog: Registry, hostVersion: Snapshot['hostVersion']) {

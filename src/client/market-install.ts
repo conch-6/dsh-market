@@ -13,11 +13,8 @@ import {
   hostCompatibilityKey,
   matchInstalledName,
   pluginCategories,
-  pluginsForFavorites,
   type RegistryPlugin,
   staleFavoriteUrls,
-  TIME_RANGE_DAYS,
-  visiblePlugins,
 } from './market-data.ts'
 import { drop, enqueue, type OperationRecord, patch as patchRecord } from './operations.ts'
 import { blockedSessions, readRecentFlag, withoutHostProjection, writeRecentFlag } from './market-helpers.ts'
@@ -56,6 +53,105 @@ export function useMarketInstall(c: MarketInstallIn) {
     setOperationsOpen, setRecords, setReplacing, setRollingBack, sortDir, sortField, statusRef,
     surface, t, tab, themeSortDir, themeSortField, themeTimeRange, timeRange,
   } = c
+
+  // ── Server-side catalog query ────────────────────────────────────────────────
+  // The browser no longer downloads the whole catalog. Each list asks the host
+  // for one filtered, sorted, paginated slice. `data` still carries the first
+  // page + the reference corpus (installed/favorite/blocked rows) so the strict
+  // matchers below keep working unchanged.
+  type ServerQuery = { plugins: RegistryPlugin[]; total: number }
+  const emptyQuery: ServerQuery = { plugins: [], total: 0 }
+  const [discoverQuery, setDiscoverQuery] = useState<ServerQuery>(emptyQuery)
+  const [themeQuery, setThemeQuery] = useState<ServerQuery>(emptyQuery)
+  const [favoriteQuery, setFavoriteQuery] = useState<ServerQuery>(emptyQuery)
+  const [recentResult, setRecentResult] = useState<RegistryPlugin[]>([])
+
+  const serverQuery = useCallback((
+    params: Record<string, string | number>, signal: AbortSignal,
+  ): Promise<ServerQuery> => {
+    const search = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) search.set(key, String(value))
+    return fetch(api('/dsh-market/catalog-query?' + search.toString()), { signal })
+      .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json() as Promise<ServerQuery> })
+  }, [])
+
+  // Filter controls reset the query. The pager starts at page 1 / first slice.
+  const discoverResetDeps = [q, cat, source, sortField, sortDir, timeRange]
+  const themeResetDeps = [qThemes, themeSortField, themeSortDir, themeTimeRange]
+  const favResetDeps = [qFavorites, favSortField, favSortDir, favTimeRange] as const
+  // Pagination state is owned here; the host's `total` drives the page count,
+  // so a pager of 13k entries shows the right number of pages while only one
+  // slice is ever in the browser.
+  const { currentPage, totalPages, pageSize, goToPage, changePageSize } =
+    usePagination(discoverQuery.total, discoverResetDeps, scrollToTop)
+  const discoverMore = useShownCount(discoverQuery.total, discoverResetDeps, DEFAULT_PAGE_SIZE)
+  const themePagination = usePagination(themeQuery.total, themeResetDeps, scrollToTop)
+  const themeMore = useShownCount(themeQuery.total, themeResetDeps, DEFAULT_PAGE_SIZE)
+  const favoritePagination = usePagination(favoriteQuery.total, favResetDeps, scrollToTop)
+  const favoriteMore = useShownCount(favoriteQuery.total, favResetDeps, DEFAULT_PAGE_SIZE)
+
+  // Ask the host for exactly the slice the UI is showing. `plugins` surface
+  // uses the growing window (load more); the settings surface uses the pager.
+  const discoverPage = surface === 'plugins' ? 0 : currentPage - 1
+  const discoverSize = surface === 'plugins' ? Math.max(DEFAULT_PAGE_SIZE, discoverMore.shown) : pageSize
+  useEffect(() => {
+    if (data === null) return
+    const ctl = new AbortController()
+    serverQuery({
+      view: 'discover', q, lang, category: cat, source,
+      sort: `${sortField}-${sortDir}`, since: timeRange,
+      page: discoverPage, pageSize: discoverSize,
+    }, ctl.signal).then(res => {
+      discoveryScan.ensureEntries(res.plugins)
+      setDiscoverQuery(res)
+    }).catch(() => { /* keep the previous slice; the list stays usable */ })
+    return () => ctl.abort()
+  }, [data, q, cat, source, lang, sortField, sortDir, timeRange, discoverPage, discoverSize, serverQuery])
+
+  const themePage = surface === 'plugins' ? 0 : themePagination.currentPage - 1
+  const themeSize = surface === 'plugins' ? Math.max(DEFAULT_PAGE_SIZE, themeMore.shown) : themePagination.pageSize
+  useEffect(() => {
+    if (data === null) return
+    const ctl = new AbortController()
+    serverQuery({
+      view: 'theme', q: qThemes, lang,
+      sort: `${themeSortField}-${themeSortDir}`, since: themeTimeRange,
+      page: themePage, pageSize: themeSize,
+    }, ctl.signal).then(res => {
+      discoveryScan.ensureEntries(res.plugins)
+      setThemeQuery(res)
+    }).catch(() => {})
+    return () => ctl.abort()
+  }, [data, qThemes, lang, themeSortField, themeSortDir, themeTimeRange, themePage, themeSize, serverQuery])
+
+  const favPage = surface === 'plugins' ? 0 : favoritePagination.currentPage - 1
+  const favSize = surface === 'plugins' ? Math.max(DEFAULT_PAGE_SIZE, favoriteMore.shown) : favoritePagination.pageSize
+  useEffect(() => {
+    if (data === null) return
+    const ctl = new AbortController()
+    serverQuery({
+      view: 'favorites', q: qFavorites, lang,
+      sort: `${favSortField}-${favSortDir}`, since: favTimeRange,
+      urls: [...favoriteUrlSet].join('\u0000'), page: favPage, pageSize: Math.min(96, favSize),
+    }, ctl.signal).then(res => {
+      discoveryScan.ensureEntries(res.plugins)
+      setFavoriteQuery(res)
+    }).catch(() => {})
+    return () => ctl.abort()
+  }, [data, qFavorites, lang, favSortField, favSortDir, favTimeRange, favoriteUrlSet, favPage, favSize, serverQuery])
+
+  useEffect(() => {
+    if (data === null) return
+    const ctl = new AbortController()
+    serverQuery({
+      view: 'recent', lang, sort: 'downloads-desc', since: 'all',
+      page: 0, pageSize: 96,
+    }, ctl.signal).then(res => {
+      discoveryScan.ensureEntries(res.plugins)
+      setRecentResult(res.plugins)
+    }).catch(() => {})
+    return () => ctl.abort()
+  }, [data, lang, serverQuery])
 // Rows for the current query, before the plugins the user banned are taken
   // out, and before the host filter (#872).
   //
@@ -66,16 +162,10 @@ export function useMarketInstall(c: MarketInstallIn) {
   // per arrival, 227–433 ms per scroll step (#1097). Screening by host is a
   // map lookup per row, so it runs after that scan instead of feeding it.
   const discoverCatalog = data ?? catalogPreview
-  const pluginsAll = useMemo(() => {
-    if (discoverCatalog === null) return [] as RegistryPlugin[]
-    const query = {
-      category: cat, source, query: q, lang, categories: discoverCatalog.categories,
-      sort: `${sortField}-${sortDir}` as `${typeof sortField}-${typeof sortDir}`,
-      sinceDays: timeRange === 'all' ? undefined : TIME_RANGE_DAYS[timeRange],
-    }
-    return visiblePlugins(discoverCatalog.plugins, { ...query, compatibleWithHost: false })
-  },
-    [discoverCatalog, q, cat, source, lang, sortField, sortDir, timeRange])
+  // Server-side slice. Filter/sort/paging already applied by /catalog-query;
+  // only the host-compatibility screen (a per-row verdict lookup) and the local
+  // blocked-name filter run here. `data === null` keeps the [] fallback.
+  const pluginsAll: RegistryPlugin[] = discoverCatalog === null ? [] : discoverQuery.plugins
   // One plugin can be stored under the installed name or the catalog name.
   // Both have to hide the card and skip Update all (#657).
   // With nothing blocked — the default — the answer is false for every entry,
@@ -129,11 +219,10 @@ export function useMarketInstall(c: MarketInstallIn) {
     () => data === null || tab !== 'discover' || q.trim() !== '' || cat !== 'all' || source !== 'all' || timeRange !== 'all'
       || sortField !== 'downloads' || sortDir !== 'desc'
       ? []
-      : withSponsoredFirst(data.plugins, visiblePlugins(data.plugins, {
-          category: 'all', query: '', lang, sort: 'downloads-desc', sinceDays: 7,
-        }).filter(plugin => !pluginBlocked(plugin)), plugin => !pluginBlocked(plugin)),
+      : withSponsoredFirst(data.plugins, recentResult.filter(plugin => !pluginBlocked(plugin)),
+          plugin => !pluginBlocked(plugin)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, tab, q, cat, source, timeRange, sortField, sortDir, lang, blockedNameSet, installed, repoIdentities, repoHints, policy.sponsors])
+    [data, tab, q, cat, source, timeRange, sortField, sortDir, lang, blockedNameSet, installed, repoIdentities, repoHints, policy.sponsors, recentResult])
   const [recentCollapsed, setRecentCollapsed] = useState(() => readRecentFlag(RECENT_COLLAPSED_KEY))
   const [recentHidden, setRecentHidden] = useState(() => readRecentFlag(RECENT_HIDDEN_KEY))
   const toggleRecentCollapsed = useCallback(() => {
@@ -154,15 +243,9 @@ export function useMarketInstall(c: MarketInstallIn) {
     setRecentCollapsed(false)
     writeRecentFlag(RECENT_COLLAPSED_KEY, false)
   }, [])
-  // Fix the slice before compatibility resolves. Hiding a card must not
-  // pull in an unchecked replacement and start another batch.
-  const discoverResetDeps = [q, cat, source, sortField, sortDir, timeRange]
-  const { currentPage, totalPages, pageSize, goToPage, changePageSize } =
-    usePagination(pluginsUnblocked.length, discoverResetDeps, scrollToTop)
-  const discoverMore = useShownCount(pluginsUnblocked.length, discoverResetDeps, DEFAULT_PAGE_SIZE)
-  const basePage = surface === 'plugins'
-    ? pluginsUnblocked.slice(0, discoverMore.shown)
-    : pluginsUnblocked.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  // The host already applied the page/slice; no local slicing here. Only the
+  // per-row host-compatibility screen and blocked-name filter run locally.
+  const basePage = pluginsUnblocked
   const baseRecent = recentlyAdded.slice(0, RECENT_STRIP_LIMIT)
   const hostVerdict = (plugin: RegistryPlugin) => {
     const key = hostCompatibilityKey(plugin)
@@ -182,17 +265,14 @@ export function useMarketInstall(c: MarketInstallIn) {
   const hostHiddenCount = pageVerdicts.filter(verdict => verdict?.status === 'incompatible').length
   const hostUnavailableCount = pageVerdicts.filter(verdict => verdict?.basis === 'unavailable').length
 
-  const themePluginsAll = useMemo(
-    () => (data === null ? [] : visiblePlugins(data.plugins, {
-      category: 'theme', query: qThemes, lang, categories: data.categories,
-      sort: `${themeSortField}-${themeSortDir}`,
-      sinceDays: themeTimeRange === 'all' ? undefined : TIME_RANGE_DAYS[themeTimeRange],
-    })),
-    [data, qThemes, lang, themeSortField, themeSortDir, themeTimeRange])
+  const themePluginsAll: RegistryPlugin[] = data === null ? [] : themeQuery.plugins
   const themePlugins = useMemo(
     () => themePluginsAll.filter(plugin => !pluginBlocked(plugin)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [themePluginsAll, blockedNameSet, installed, repoIdentities, data, repoHints])
+  // Blocked list is scanned from the reference corpus in `data.plugins`
+  // (first page + supplement). Server-side search cannot see a name the user
+  // blocked that is not installed; those remain in blockedMissing below.
   const blockedPlugins = useMemo(
     () => (data === null ? [] : data.plugins.filter(plugin => pluginBlocked(plugin))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -204,45 +284,23 @@ export function useMarketInstall(c: MarketInstallIn) {
       return blockedNames.filter(name => !covered.has(name))
     },
     [blockedNames, blockedPlugins, installed, repoIdentities, data, repoHints])
-  const themePagination = usePagination(
-    themePlugins.length, [qThemes, themeSortField, themeSortDir, themeTimeRange], scrollToTop)
-  const themeMore = useShownCount(
-    themePlugins.length, [qThemes, themeSortField, themeSortDir, themeTimeRange], DEFAULT_PAGE_SIZE)
-  const themePagePlugins = surface === 'plugins'
-    ? themePlugins.slice(0, themeMore.shown)
-    : themePlugins.slice(
-      (themePagination.currentPage - 1) * themePagination.pageSize, themePagination.currentPage * themePagination.pageSize)
+  const themePagePlugins = themePlugins
 
-  const favoriteListed = useMemo(
-    () => (data === null ? [] : pluginsForFavorites(data.plugins, favoriteUrlSet, {
-      query: qFavorites, lang, categories: data.categories,
-      sort: `${favSortField}-${favSortDir}`,
-      sinceDays: favTimeRange === 'all' ? undefined : TIME_RANGE_DAYS[favTimeRange],
-    })),
-    [data, qFavorites, lang, favoriteUrlSet, favSortField, favSortDir, favTimeRange])
+  const favoriteListed: RegistryPlugin[] = data === null ? [] : favoriteQuery.plugins
   const favoritePlugins = useMemo(
     () => favoriteListed.filter(p => !pluginCategories(p).includes('theme')),
     [favoriteListed])
   const favoriteThemes = useMemo(
     () => favoriteListed.filter(p => pluginCategories(p).includes('theme')),
     [favoriteListed])
-  const favResetDeps = [qFavorites, favSortField, favSortDir, favTimeRange] as const
-  const favoritePluginPagination = usePagination(
-    favoritePlugins.length, favResetDeps, scrollToTop)
-  const favoriteThemePagination = usePagination(
-    favoriteThemes.length, favResetDeps, scrollToTop)
-  const favoritePluginMore = useShownCount(favoritePlugins.length, favResetDeps, DEFAULT_PAGE_SIZE)
-  const favoriteThemeMore = useShownCount(favoriteThemes.length, favResetDeps, DEFAULT_PAGE_SIZE)
-  const favoritePagePlugins = surface === 'plugins'
-    ? favoritePlugins.slice(0, favoritePluginMore.shown)
-    : favoritePlugins.slice(
-      (favoritePluginPagination.currentPage - 1) * favoritePluginPagination.pageSize,
-      favoritePluginPagination.currentPage * favoritePluginPagination.pageSize)
-  const favoritePageThemes = surface === 'plugins'
-    ? favoriteThemes.slice(0, favoriteThemeMore.shown)
-    : favoriteThemes.slice(
-      (favoriteThemePagination.currentPage - 1) * favoriteThemePagination.pageSize,
-      favoriteThemePagination.currentPage * favoriteThemePagination.pageSize)
+  // Favorites are typically few; the host returns them all in one slice
+  // (pageSize 96). The shared pager/shown-count use that total for the UI.
+  const favoritePluginPagination = favoritePagination
+  const favoriteThemePagination = favoritePagination
+  const favoritePluginMore = favoriteMore
+  const favoriteThemeMore = favoriteMore
+  const favoritePagePlugins = favoritePlugins
+  const favoritePageThemes = favoriteThemes
   // Installed rows need the same discovery-compatibility scan as Discover /
   // Favorites so an incompatible plugin can say why it cannot run — without
   // waiting for the user to open the catalog first.

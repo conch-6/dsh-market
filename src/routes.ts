@@ -20,6 +20,7 @@ import { packageFileFromRegistry } from './catalog-npm.ts'
 import { aiRecommend, aiSearch, FindPluginError, resultFor, setUserPluginsReader, setUsesMyPlugins, usesMyPlugins } from './find-plugin.ts'
 import { CatalogLoadError, forgetCatalog, loadRegistry, pluginCategories, type Registry, type RegistryPlugin } from './registry.ts'
 import { parseCatalogQuery, queryCatalog } from './catalog-query-api.ts'
+import { buildCatalogSupplement } from './catalog-supplement.ts'
 import {
   catalogConfig, entryAllowed, MAX_USER_CATALOGS, parseCatalogInput, probeCatalog, setUserCatalogs, userCatalogId, type SourceInfo,
 } from './catalogs.ts'
@@ -152,6 +153,55 @@ function discoveryCatalog(registry: Registry) {
   const snapshot = { revisions, response: { ...registry, plugins } }
   discoveryCatalogs.set(registry, snapshot)
   return snapshot
+}
+
+/**
+ * The small reference corpus shipped with the first catalog page so the
+ * browser can keep matching installed/favorite/blocked entries without the
+ * whole catalog. All inputs are host-owned state — the request body stays
+ * empty. Cached briefly per (registry, state) because building it is a full
+ * catalog scan.
+ */
+const supplementCache = new WeakMap<DiscoveryCatalog, { key: string; plugins: DiscoveryPlugin[] }>()
+function catalogSupplement(registry: DiscoveryCatalog, profile: string, profileDirectory: string): DiscoveryPlugin[] {
+  const installed = readInstalled(profile, profileDirectory)
+  const bundles = readProfileBundles(profileDirectory).filter(name => !INBOX_BUNDLES.has(name))
+  const installedForCatalog = Object.fromEntries([
+    ...bundles.map(name => [name, '*'] as const),
+    ...Object.entries(installed),
+  ])
+  const repoIdentities: Record<string, string[]> = {}
+  const repoHints: Record<string, string[]> = {}
+  for (const [name, spec] of Object.entries(installed)) {
+    const evidence = readInstalledRepoEvidence(profile, name, spec, profileDirectory)
+    if (evidence.identities.length > 0) repoIdentities[name] = evidence.identities
+    if (evidence.hints.length > 0) repoHints[name] = evidence.hints
+  }
+  const state = readMarketState(profileDirectory)
+  const favorites = state.favorites ?? []
+  const blocked = state.blocked ?? []
+
+  // Active sponsor plugin keys (sponsorship window still open).
+  let sponsorKeys: string[] = []
+  try {
+    const sponsors = JSON.parse(readFileSync(new URL('../sponsors.json', import.meta.url), 'utf8')) as Array<{
+      until?: string | null; plugins?: string[]; url?: string
+    }>
+    const today = new Date().toISOString().slice(0, 10)
+    sponsorKeys = sponsors
+      .filter(s => s.until === null || s.until === undefined || s.until >= today)
+      .flatMap(s => [...(s.plugins ?? []), ...(s.url !== undefined ? [s.url] : [])])
+  } catch { /* no sponsors file: no pins */ }
+
+  const key = JSON.stringify([installedForCatalog, repoIdentities, repoHints, favorites, blocked, sponsorKeys])
+  const cached = supplementCache.get(registry)
+  if (cached !== undefined && cached.key === key) return cached.plugins
+  const result = buildCatalogSupplement(registry.plugins, {
+    installed: installedForCatalog, repoIdentities, repoHints,
+    favoriteUrls: favorites, blockedNames: blocked, sponsorKeys,
+  })
+  supplementCache.set(registry, { key, plugins: result.plugins })
+  return result.plugins
 }
 
 function discoveryHints(
@@ -4571,6 +4621,10 @@ export function mountMarketRoutes(
               sendJson(response, 200, {
                 registry, hostVersion: dshHostInfo()?.version ?? null,
                 ...(Object.keys(policy).length > 0 ? { policy } : {}),
+                // Reference corpus for installed/favorite/blocked lookups, sent
+                // once with the first page so the browser never needs the full
+                // catalog. Empty on later paged reads (page>0) to save bytes.
+                ...(paging === undefined || paging.page === 0 ? { supplement: catalogSupplement(registry, config.profile, activeProfileDir) } : {}),
                 ...paging,
               })
             }
