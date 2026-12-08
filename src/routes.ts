@@ -19,6 +19,7 @@ import { load as loadYaml } from 'js-yaml'
 import { packageFileFromRegistry } from './catalog-npm.ts'
 import { aiRecommend, aiSearch, FindPluginError, resultFor, setUserPluginsReader, setUsesMyPlugins, usesMyPlugins } from './find-plugin.ts'
 import { CatalogLoadError, forgetCatalog, loadRegistry, pluginCategories, type Registry, type RegistryPlugin } from './registry.ts'
+import { parseCatalogQuery, queryCatalog } from './catalog-query-api.ts'
 import {
   catalogConfig, entryAllowed, MAX_USER_CATALOGS, parseCatalogInput, probeCatalog, setUserCatalogs, userCatalogId, type SourceInfo,
 } from './catalogs.ts'
@@ -4623,6 +4624,43 @@ export function mountMarketRoutes(
           }
         } catch (error) {
           sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    }),
+
+    registerRoute({
+      kind: 'exact',
+      /**
+       * Server-side catalog query. The browser asks for one filtered, sorted,
+       * paginated slice instead of downloading the whole catalog (bandwidth on
+       * this host is ~256 KB/s). Filtering uses the SAME visiblePlugins as the
+       * UI, so results match what the full download used to produce.
+       */
+      path: '/dsh-market/catalog-query',
+      handler: async (request, response) => {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { allow: 'GET' })
+          response.end()
+          return
+        }
+        try {
+          const query = new URL(request.url ?? '/', 'http://localhost').searchParams
+          const params = parseCatalogQuery(query)
+          const registry = discoveryCatalog(await loadRegistry()).response
+          const result = queryCatalog(registry, params)
+          const policy = clientPolicy()
+          sendJson(response, 200, {
+            ...result,
+            hostVersion: dshHostInfo()?.version ?? null,
+            ...(Object.keys(policy).length > 0 ? { policy } : {}),
+          })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          logEvent('warn', 'catalog-query', `query failed: ${message}`)
+          sendJson(response, 502, {
+            error: message,
+            ...(error instanceof CatalogLoadError ? { sources: error.sources } : {}),
+          })
         }
       },
     }),
