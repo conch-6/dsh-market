@@ -1,0 +1,47 @@
+name: Build client bundle
+
+# 本机没有前端编译工具链（typescript / tsdown / esbuild），低配机装大依赖会卡死。
+# 这个工作流在 GitHub 的 Ubuntu 机器上编译 client/client.js：
+#   1. 从 src/client/ 源码编译（源码里的 compat 预计算魔改是权威版本，产物天然包含它，
+#      不需要再手工打补丁）；
+#   2. 上传编译产物为 artifact，方便下载核对；
+#   3. 若产物与仓库里提交的版本不同，自动提交回 main —— 本地 git pull 即可拿到。
+# 只手动触发，避免"提交产物又触发构建"的死循环。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write # 把编译产物提交回仓库
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: 从源码编译浏览器产物
+        run: npm run build:client
+      - name: 校验产物 loader id 与打包清单
+        run: node scripts/preflight.mjs
+      - name: 上传编译产物（供下载核对）
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-js
+          path: client/client.js
+          retention-days: 14
+      - name: 若产物有变则提交回仓库
+        shell: bash
+        run: |
+          if git diff --quiet -- client/client.js; then
+            echo "client/client.js 已与源码一致，无需提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add client/client.js
+          git commit -m "chore: rebuild client/client.js from source (GitHub Actions)"
+          git push
+          echo "已提交重新编译的 client/client.js"
