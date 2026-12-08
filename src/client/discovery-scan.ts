@@ -252,7 +252,7 @@ export class DiscoveryScan {
         }
       } catch {
         // 读不到就保持空表：卡片显示"未知"，不阻塞市场其它功能。
-        this.compat.loadedAt = Date.now() - (COMPAT_TTL_MS - REQUEST_RETRY_MS)
+        this.compat!.loadedAt = Date.now() - (COMPAT_TTL_MS - REQUEST_RETRY_MS)
       }
     })().finally(() => { this.compatPending = undefined })
     return this.compatPending
