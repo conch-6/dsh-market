@@ -29,6 +29,61 @@ import {
  */
 const SLOW_CATALOG_MS = 5_000
 
+/**
+ * 公共目录的新鲜期缓存。
+ *
+ * 目录源头（npm 包 dsh-plugin-catalog）每天发布一版，版本号自带发布日期
+ * （YYYY.MMDD.build）。缓存有效期锚定到「源版本发布日期 + 发布窗口 + 一个
+ * 发布周期」，而不是服务器拉取或启动的时刻——这样过期点始终跟着源自己的
+ * 更新节奏走，不会每拉一次就往后漂一点。
+ *
+ * 新鲜期内连源站的 metadata 请求都不发，直接用内存里的目录，市场秒开。
+ * 这是内存缓存：重启后会重新验证一次（版本没变时只是一次很快的 metadata
+ * 请求），然后重建新鲜期。
+ */
+const CATALOG_CYCLE_MS = 24 * 60 * 60 * 1000
+/** 源在 UTC 06:00~07:30 发布，08:00 留足缓冲。 */
+const CATALOG_PUBLISH_WINDOW_MS = 8 * 60 * 60 * 1000
+/** 验证发现源还没发新版时，隔多久再试（metadata 请求很便宜）。 */
+const CATALOG_UNCHANGED_RETRY_MS = 60 * 60 * 1000
+
+let publicFresh: { key: string; data: Registry; validUntil: number } | null = null
+/** fetchCatalog 本次成功所用源的版本号（URL 源为 null）。 */
+let lastFetchedVersion: string | null = null
+
+/** 从 npm 版本号解析源版本发布日期（UTC 当天 00:00）；不是日期版式返回 null。 */
+function sourceVersionDate(version: string): number | null {
+  const m = /^(\d{4})\.(\d{2})(\d{2})(?:\.|$)/u.exec(version)
+  if (m === null) return null
+  const year = Number(m[1])
+  const month = Number(m[2])
+  const day = Number(m[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  const t = Date.UTC(year, month - 1, day)
+  return Number.isNaN(t) ? null : t
+}
+
+/** 新鲜期内直接返回本地目录，不发任何源请求。 */
+function freshPublicCatalog(key: string, now: number): Registry | null {
+  if (publicFresh !== null && publicFresh.key === key && now < publicFresh.validUntil) return publicFresh.data
+  return null
+}
+
+/**
+ * 记住一次成功加载，按源版本发布日期算出下次应验证的时刻。
+ * `version` 为 null（URL 源）或不含日期时不启用新鲜期缓存。
+ */
+function rememberPublicFresh(key: string, version: string | null, data: Registry, now: number): void {
+  if (version === null) return
+  const anchor = sourceVersionDate(version)
+  if (anchor === null) return
+  let validUntil = anchor + CATALOG_PUBLISH_WINDOW_MS + CATALOG_CYCLE_MS
+  // 算出来已在过去（源发布比预期晚、或今天还没发新版）→ 顺延一段重试，
+  // 避免每个请求都去验证，同时等源一发布就能在下一次验证时拿到。
+  if (validUntil <= now) validUntil = now + CATALOG_UNCHANGED_RETRY_MS
+  publicFresh = { key, data, validUntil }
+}
+
 export interface RegistryPlugin {
   name: string
   owner: string
@@ -295,6 +350,7 @@ function asRegistry(value: unknown): Registry {
 export function forgetCatalog(): void {
   servedByKey.clear()
   served = null
+  publicFresh = null
   pendingCatalog = null
   pendingMerged = null
   lastMerged = null
@@ -344,10 +400,17 @@ function loadPublicCatalog(region: Region): Promise<Registry> {
   const ownSources = routesFor(region).catalog.length
   const catalogSources = catalogSourcesFor(region)
   const key = JSON.stringify([region, ownSources, catalogSources.map(sourceKey)])
+  // 新鲜期内直接用本地目录，连 metadata 请求都不发。
+  const fresh = freshPublicCatalog(key, Date.now())
+  if (fresh !== null) return Promise.resolve(fresh)
   if (pendingCatalog?.key === key) return pendingCatalog.result
 
   const revision = ++catalogRevision
-  const result = fetchCatalog(region, ownSources, catalogSources, revision).finally(() => {
+  const result = fetchCatalog(region, ownSources, catalogSources, revision).then(registry => {
+    // 记住源版本，算出跟随源发布节奏的下次验证时刻。
+    rememberPublicFresh(key, lastFetchedVersion, registry, Date.now())
+    return registry
+  }).finally(() => {
     if (revision === catalogRevision) pendingCatalog = null
   })
   pendingCatalog = { key, result }
@@ -493,6 +556,7 @@ function publishServed(revision: number, snapshot: ServedSnapshot, persist: bool
 
 async function fetchCatalog(region: Region, ownSources: number, catalogSources: CatalogSource[], revision: number): Promise<Registry> {
   const started = Date.now()
+  lastFetchedVersion = null
   let last: unknown
   let attempts = 0
   /**
@@ -553,11 +617,13 @@ async function fetchCatalog(region: Region, ownSources: number, catalogSources: 
           // `data === null` means the published version is the one in hand.
           if (data === null && reusable !== null) {
             publishServed(revision, { key, etag: null, modified: null, version, data: reusable.data }, false)
+            lastFetchedVersion = version
             return servedBy(reusable.data)
           }
           if (data === null) throw new Error('the catalog package reported no change with nothing to reuse')
           const parsed = asRegistry(data)
           publishServed(revision, { key, etag: null, modified: null, version, data: parsed }, true)
+          lastFetchedVersion = version
           return servedBy(parsed)
         }
         // ETag first: it is exact, while a date has one-second resolution and
