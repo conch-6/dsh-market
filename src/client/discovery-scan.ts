@@ -6,10 +6,8 @@ import { setOrgPolicy } from './org-policy.ts'
 
 const BATCH_SIZE = 64
 const BATCH_BYTES = 32 * 1024 - 128
-// 兼容性结论由 conch-6/dsh-compat-data 的 GitHub Actions 预计算并挂仓库，
-// 浏览器直接读原始 JSON（jsDelivr 带 CORS），不再由插件服务器现场算。
-const COMPAT_URL = 'https://gh.teny.fun/https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json'
-const COMPAT_TTL_MS = 6 * 60 * 60_000
+// Compat verdicts come from the host (GET-style POST /dsh-market/compat), which
+// owns the precomputed dsh-compat-data file. The browser no longer downloads it.
 const UNAVAILABLE_RETRY_MS = 5 * 60_000
 const REQUEST_RETRY_MS = 30_000
 const MUTABLE_SOURCE_TTL_MS = 24 * 60 * 60_000
@@ -196,7 +194,6 @@ export class DiscoveryScan {
   private timer: ReturnType<typeof setTimeout> | undefined
   private verdictsChanged = false
   private compat: { loadedAt: number; hostVersion: string | null; plugins: Record<string, HostCompatibility> } | undefined
-  private compatPending: Promise<void> | undefined
 
   constructor(private readonly onCatalogGenerationChange: () => void) {}
 
@@ -233,35 +230,39 @@ export class DiscoveryScan {
     this.pending = undefined
     this.verdictsChanged = false
     this.compat = undefined
-    this.compatPending = undefined
     this.snapshot = undefined
   }
 
-  /** 从公开仓库读取预计算的兼容性结论（一次加载，定时失效）。 */
-  private loadCompat(): Promise<void> {
+  /**
+   * Ask the HOST for compat verdicts for a batch of keys. The host owns
+   * compat.json (downloaded from dsh-compat-data, cached) and returns only the
+   * requested keys — the browser no longer downloads the whole ~2.3 MB file.
+   * Keys the host omits remain unknown, exactly as before.
+   */
+  private async loadCompat(keys: readonly string[]): Promise<void> {
     this.compat ??= { loadedAt: 0, hostVersion: null, plugins: Object.create(null) }
-    if (this.compatPending !== undefined) return this.compatPending
-    this.compatPending = (async () => {
-      try {
-        const response = await fetch(COMPAT_URL, { cache: 'no-store' })
-        if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        const body = await response.json() as {
-          hostVersion?: unknown; plugins?: unknown
-        }
-        if (body?.plugins === null || typeof body?.plugins !== 'object' || Array.isArray(body.plugins)) {
-          throw new Error('Invalid compatibility data')
-        }
-        this.compat = {
-          loadedAt: Date.now(),
-          hostVersion: typeof body.hostVersion === 'string' ? body.hostVersion : null,
-          plugins: body.plugins as Record<string, HostCompatibility>,
-        }
-      } catch {
-        // 读不到就保持空表：卡片显示"未知"，不阻塞市场其它功能。
-        this.compat!.loadedAt = Date.now() - (COMPAT_TTL_MS - REQUEST_RETRY_MS)
-      }
-    })().finally(() => { this.compatPending = undefined })
-    return this.compatPending
+    // Only ask for keys not already resolved in this session.
+    const missing = keys.filter(key => !Object.hasOwn(this.compat!.plugins, key))
+    if (missing.length === 0) return
+    const response = await fetch(api('/dsh-market/compat'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ keys: missing }),
+      cache: 'no-store',
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const body = await response.json() as {
+      hostVersion?: unknown; verdicts?: unknown
+    }
+    if (body?.verdicts === null || typeof body?.verdicts !== 'object' || Array.isArray(body.verdicts)) {
+      throw new Error('Invalid compatibility data')
+    }
+    if (typeof body.hostVersion === 'string') this.compat.hostVersion = body.hostVersion
+    const verdicts = body.verdicts as Record<string, HostCompatibility>
+    for (const [key, verdict] of Object.entries(verdicts)) {
+      this.compat.plugins[key] = verdict
+    }
+    this.compat.loadedAt = Date.now()
   }
 
   setEnabled(enabled: boolean) {
@@ -524,7 +525,11 @@ export class DiscoveryScan {
   }
 
   private async request(batch: Batch) {
-    await this.loadCompat()
+    try {
+      await this.loadCompat(batch.entries.map(entry => entry.key))
+    } catch {
+      // 服务器查不到就保持这批"未知"，不阻塞市场其它功能。
+    }
     if (this.pending === batch) this.pending = undefined
     if (batch.context !== this.context) {
       this.update()

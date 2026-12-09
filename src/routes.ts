@@ -21,6 +21,7 @@ import { aiRecommend, aiSearch, FindPluginError, resultFor, setUserPluginsReader
 import { CatalogLoadError, forgetCatalog, loadRegistry, pluginCategories, type Registry, type RegistryPlugin } from './registry.ts'
 import { parseCatalogQuery, queryCatalog } from './catalog-query-api.ts'
 import { buildCatalogSupplement } from './catalog-supplement.ts'
+import { queryCompat } from './compat-query.ts'
 import {
   catalogConfig, entryAllowed, MAX_USER_CATALOGS, parseCatalogInput, probeCatalog, setUserCatalogs, userCatalogId, type SourceInfo,
 } from './catalogs.ts'
@@ -4715,6 +4716,37 @@ export function mountMarketRoutes(
             error: message,
             ...(error instanceof CatalogLoadError ? { sources: error.sources } : {}),
           })
+        }
+      },
+    }),
+
+    registerRoute({
+      kind: 'exact',
+      /**
+       * Host-compatibility verdicts for a batch of entries. The browser used
+       * to download the whole ~2.3 MB compat.json; the host keeps it and sends
+       * back only the keys asked for. Keys absent upstream are omitted and the
+       * client treats them as unknown, exactly as before.
+       */
+      path: '/dsh-market/compat',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        const read = await readAdmittedJsonBody<{ keys?: unknown; force?: unknown }>(request, response, { maxBytes: 64 * 1024 })
+        if (!read.ok) return
+        const keys = Array.isArray(read.value?.keys)
+          ? read.value.keys.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, 512)
+          : []
+        try {
+          const result = await queryCompat(keys, read.value?.force === true)
+          sendJson(response, 200, result)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          logEvent('warn', 'compat', `query failed: ${message}`)
+          sendJson(response, 502, { error: message })
         }
       },
     }),
