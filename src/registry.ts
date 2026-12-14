@@ -371,6 +371,9 @@ export function forgetCatalog(): void {
  */
 export function resetServedMemoryForTests(): void {
   servedByKey.clear()
+  // The freshness window is memory state too: a simulated restart that kept
+  // it would skip the source revalidation these tests exist to observe.
+  publicFresh = null
   pendingCatalog = null
   pendingMerged = null
   lastMerged = null
@@ -402,7 +405,9 @@ function loadPublicCatalog(region: Region): Promise<Registry> {
   const catalogSources = catalogSourcesFor(region)
   const key = JSON.stringify([region, ownSources, catalogSources.map(sourceKey)])
   // 新鲜期内直接用本地目录，连 metadata 请求都不发。
-  const fresh = freshPublicCatalog(key, Date.now())
+  // 只在确有缓存时才读时钟：没缓存就发请求的路径不该多消耗一次
+  // Date.now()，否则按起始时刻计时的慢阈值会算成 0。
+  const fresh = publicFresh !== null && publicFresh.key === key ? freshPublicCatalog(key, Date.now()) : null
   if (fresh !== null) return Promise.resolve(fresh)
   if (pendingCatalog?.key === key) return pendingCatalog.result
 
