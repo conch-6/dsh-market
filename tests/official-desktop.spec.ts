@@ -188,12 +188,15 @@ describe('official Electron profile runtime', () => {
     await runtime.dispose()
   })
 
-  it.each([false, true])('reinstalls only an unambiguous GitHub subdirectory (duplicate = %s)', async duplicate => {
+  it.each([
+    ['#path:/plugins/editor', false], ['#path:/plugins/editor', true],
+    ['#release/stable&path:/plugins/editor', false], ['#release/stable&path:/plugins/editor', true],
+  ] as const)('reinstalls %s only when unambiguous (duplicate = %s)', async (fragment, duplicate) => {
     const dir = profile()
-    const target = 'github:o/mono#path:/plugins/editor'
+    const target = `github:o/mono${fragment}`
     const pin = `github:o/mono#${'a'.repeat(40)}&path:/plugins/editor`
     const dependencies = {
-      '@example/editor': pin,
+      '@example/editor': fragment.startsWith('#path:') ? pin : target,
       '@example/other': 'github:o/mono#path:/plugins/other',
       ...(duplicate ? { alias: pin } : {}),
     }
@@ -210,6 +213,18 @@ describe('official Electron profile runtime', () => {
       expect(service.removeBundle.mock.calls.map(([name]) => name)).toEqual(['@example/editor'])
       expect(service.installBundle.mock.calls.map(([spec]) => spec)).toEqual([target, target])
     }
+    await runtime.dispose()
+  })
+
+  it('keeps named subdirectory refs out of exact rollback and rejects ambiguous paths', async () => {
+    const service = manager()
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    expect(runtime.supportsExactRollbackTarget('github:o/r#stable&path:/plugins/editor')).toBe(false)
+    for (const fragment of ['stable&path:/a&path:/b', 'stable&path:/a/../b', 'stable&path:/', 'stable&other&path:/a']) {
+      const result = await runtime.runPlugin('desktop', ['add', `github:o/r#${fragment}`])
+      expect(result).toMatchObject({ exitCode: 127, wroteNothing: true })
+    }
+    expect(service.installBundle).not.toHaveBeenCalled()
     await runtime.dispose()
   })
 
@@ -524,7 +539,29 @@ describe('official Electron profile runtime', () => {
     try {
       const result = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.66.48'])
       expect(result.exitCode).not.toBe(0)
-      expect(result.stderr).toMatch(/等待期|fresh-release wait/)
+      expect(result.stderr).toContain('发布时间信息可能缺失')
+      expect(result.stderr).toContain('waiting alone may not help')
+      expect(JSON.parse(readFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), 'utf8')).version).toBe('1.66.36')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('reports a genuine fresh-release wait on the market overlay (#1363)', async () => {
+    const dir = profile()
+    installed(dir, 'dshmarket', '1.66.36')
+    const service = manager()
+    service.installBundle.mockResolvedValueOnce({ application: 'failed', error: { code: 'already-installed' } })
+    const output = '[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:\n  dshmarket@1.66.48 was published at ' + new Date().toISOString() + ', within the minimumReleaseAge cutoff'
+    const runtime = createOfficialDesktopRuntime(
+      () => service, 'desktop', dir,
+      hostPnpmThatAdds(dir, `process.stderr.write(${JSON.stringify(output)}); process.exit(1)`),
+    )
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'dshmarket@1.66.48'])
+      expect(result.exitCode).not.toBe(0)
+      expect(result.stderr).toContain('还在新版本等待期内')
+      expect(result.stderr).not.toContain('发布时间信息可能缺失')
       expect(JSON.parse(readFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), 'utf8')).version).toBe('1.66.36')
     } finally {
       await runtime.dispose()
@@ -899,6 +936,162 @@ describe('official Electron profile runtime', () => {
       expect(service.installBundle).toHaveBeenCalledWith('example@2.0.0', { requestId: expect.any(String) })
       expect(existsSync(pendingUpdatesFile(dir))).toBe(true)
       expect(JSON.parse(readFileSync(pendingUpdatesFile(dir), 'utf8')).operations).toEqual([])
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('explains unsupported-platform with friendly OS names and leaves profile untouched (0.2.3)', async () => {
+    const service = manager()
+    service.installBundle.mockResolvedValueOnce({
+      application: 'failed',
+      error: { code: 'unsupported-platform', platforms: ['darwin', 'linux'] },
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'mac-only@1.0.0'])
+      expect(result).toMatchObject({ exitCode: 1, wroteNothing: true, refusalCode: 'unsupported-platform' })
+      expect(result.stderr).toContain('macOS、Linux')
+      expect(result.stderr).toContain('macOS, Linux')
+      expect(result.stderr).toContain('没有改动任何东西')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('explains unsupported-platform cleanly when platforms list is omitted (0.2.3)', async () => {
+    const service = manager()
+    service.installBundle.mockResolvedValueOnce({
+      application: 'failed',
+      error: { code: 'unsupported-platform' },
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'os-specific@1.0.0'])
+      expect(result).toMatchObject({ exitCode: 1, wroteNothing: true, refusalCode: 'unsupported-platform' })
+      expect(result.stderr).toContain('不支持当前操作系统')
+      expect(result.stderr).toContain('not supported on this operating system')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('explains stale-approval and leaves profile untouched (0.2.3)', async () => {
+    const service = manager()
+    service.installBundle.mockResolvedValueOnce({
+      application: 'failed',
+      error: { code: 'stale-approval' },
+    })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    try {
+      const result = await runtime.runPlugin('desktop', ['add', 'native-pkg@1.0.0'])
+      expect(result).toMatchObject({ exitCode: 1, wroteNothing: true, refusalCode: 'stale-approval' })
+      expect(result.stderr).toContain('待放行的构建脚本名单已变化')
+      expect(result.stderr).toContain('pending build-script approval is no longer current')
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('surfaces pendingBuilds and forwards only the exact intersection once via approvedBuilds (0.2.3)', async () => {
+    const service = manager()
+    service.installBundle
+      .mockResolvedValueOnce({
+        application: 'applied',
+        pendingBuilds: ['esbuild', 'better-sqlite3'],
+        packageResult: { exitCode: 0, output: 'installed' },
+      })
+      .mockResolvedValueOnce({
+        application: 'applied',
+        packageResult: { exitCode: 0, output: 'rebuilt' },
+      })
+      .mockResolvedValueOnce({
+        application: 'applied',
+        packageResult: { exitCode: 0, output: 'fresh' },
+      })
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', profile())
+    try {
+      const first = await runtime.runPlugin('desktop', ['add', 'example@1.0.0'])
+      expect(first.exitCode).toBe(0)
+      expect(first.stdout).toContain('Ignored build scripts: esbuild, better-sqlite3')
+      expect(first.ignoredBuilds).toEqual(['esbuild', 'better-sqlite3'])
+      expect(runtime.hasPendingBuild?.('esbuild')).toBe(true)
+      expect(runtime.hasPendingBuild?.('unrelated')).toBe(false)
+
+      // Approving a mix of pending + non-pending names must forward ONLY the
+      // host-reported pending intersection, scoped to `example` (neither wiped
+      // by an unrelated remove nor leaked onto a different package).
+      runtime.approveBuilds?.(['esbuild', 'not-pending'])
+      await runtime.runPlugin('desktop', ['remove', 'unrelated'])
+      await runtime.runPlugin('desktop', ['add', 'other@1.0.0'])
+      const otherOpts = service.installBundle.mock.calls[1]?.[1] as Record<string, unknown> | undefined
+      expect(otherOpts?.approvedBuilds).toBeUndefined()
+
+      await runtime.runPlugin('desktop', ['add', 'example@1.0.0'])
+      expect(service.installBundle).toHaveBeenNthCalledWith(
+        3,
+        'example@1.0.0',
+        expect.objectContaining({ approvedBuilds: ['esbuild'] }),
+      )
+
+      // Single-use: a follow-up add for `example` must NOT re-send approvedBuilds.
+      service.installBundle.mockResolvedValueOnce({ application: 'applied', packageResult: { exitCode: 0, output: 'again' } })
+      await runtime.runPlugin('desktop', ['add', 'example@1.0.0'])
+      const fourthOpts = service.installBundle.mock.calls[3]?.[1] as Record<string, unknown> | undefined
+      expect(fourthOpts?.approvedBuilds).toBeUndefined()
+    } finally {
+      await runtime.dispose()
+    }
+  })
+
+  it('forwards approvedBuilds on updateBundle too when pendingBuilds were reported (0.2.3)', async () => {
+    const dir = profile()
+    installed(dir, 'example', '1.0.0')
+    const service = manager()
+    ;(service as Record<string, unknown>).listBundles = vi.fn(async () => [
+      { name: 'example', installed: true, version: '1.0.0', source: 'example@1.0.0', update: 'registry' },
+    ])
+    const updateBundle = vi.fn()
+      .mockResolvedValueOnce({
+        from: '1.0.0',
+        to: '2.0.0',
+        step: 'install',
+        result: {
+          application: 'applied',
+          changed: true,
+          stage: 'enable',
+          target: 'example',
+          pendingBuilds: ['sharp'],
+          packageResult: { exitCode: 0, output: 'updated' },
+        },
+      })
+      .mockResolvedValueOnce({
+        from: '1.0.0',
+        to: '2.1.0',
+        step: 'install',
+        result: {
+          application: 'applied',
+          changed: true,
+          stage: 'enable',
+          target: 'example',
+          packageResult: { exitCode: 0, output: 'updated with build' },
+        },
+      })
+    ;(service as Record<string, unknown>).updateBundle = updateBundle
+    const runtime = createOfficialDesktopRuntime(() => service, 'desktop', dir)
+    try {
+      const first = await runtime.runPlugin('desktop', ['add', 'example@2.0.0'])
+      expect(first.stdout).toContain('Ignored build scripts: sharp')
+      expect(runtime.hasPendingBuild?.('sharp')).toBe(true)
+
+      runtime.approveBuilds?.(['sharp'])
+      await runtime.runPlugin('desktop', ['add', 'example@2.1.0'])
+      expect(updateBundle).toHaveBeenNthCalledWith(
+        2,
+        'example',
+        '2.1.0',
+        expect.objectContaining({ approvedBuilds: ['sharp'] }),
+      )
     } finally {
       await runtime.dispose()
     }

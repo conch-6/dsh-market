@@ -189,9 +189,26 @@ describe('classifyPnpmFailure', () => {
     // The sentence has to name the waiting period: nothing else in that text
     // tells a user why an unrelated plugin refused to uninstall.
     expect(unhandled?.message).toContain('等待期')
-    expect(unhandled?.message).toContain('retries once')
+    expect(unhandled?.message).toContain('发布时间信息可能缺失')
+    expect(unhandled?.message).toContain('waiting alone may not help')
     // Unrecognized output → null, the raw text is then surfaced as-is.
     expect(classifyPnpmFailure('some other failure')).toBeNull()
+  })
+
+  it('distinguishes a reported fresh release from unverified release-age metadata (#1363)', () => {
+    const prefix = '[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:\n'
+    const valid = '  @scope/thing@1.0.0 was published at 2026-11-18T04:56:47.000Z, within the minimumReleaseAge cutoff'
+    const waiting = classifyPnpmFailure(prefix + valid)
+    expect(waiting?.message).toContain('还在新版本等待期内')
+    expect(waiting?.message).not.toContain('发布时间信息可能缺失')
+    for (const unknown of [
+      '  thing@1.0.0 was published at undefined, within the minimumReleaseAge cutoff (2026-11-18T04:56:47.000Z)',
+      '  thing@1.0.0 was published at 2026-02-30T04:56:47.000Z, within the minimumReleaseAge cutoff',
+      '  within the minimumReleaseAge cutoff (2026-11-18T04:56:47.000Z)',
+      valid + '\n  other@1.0.0 was published at undefined',
+    ]) {
+      expect(classifyPnpmFailure(prefix + unknown)?.message).toContain('发布时间信息可能缺失')
+    }
   })
 
   it('recognizes an unresolvable dependency and names it, decoding the scoped-URL form (#65)', () => {
@@ -733,6 +750,11 @@ The lockfile contains entries that the active policies reject.`)
     // callers act on `pkg` (the #289 peer retry, the #65 ghost-entry advice).
     expect(failed?.pkg).toBeUndefined()
     expect(failed?.message).toContain('dshmarket@1.47.0')
+    // #1373: require an executable `--frozen-lockfile` verification instead of
+    // claiming `--fix-lockfile` always fails on pnpm 12.x.
+    expect(failed?.message).toContain('--frozen-lockfile')
+    expect(failed?.message).not.toContain('在 12.x 上它修不好')
+    expect(failed?.message).not.toContain('on 12.x it does not repair')
     expect(failed?.message).toContain('不要删掉整个 pnpm-lock.yaml')
   })
 

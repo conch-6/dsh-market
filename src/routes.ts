@@ -30,7 +30,7 @@ import { setNpmrcProfileDir } from './npmrc.ts'
 import { BundleError, extractBundle, isInsideOfflineRoot, MAX_BUNDLE_BYTES, type ExtractedBundle } from './offline.ts'
 import { settingsNamespaceState } from './settings.ts'
 import {
-  buildEnvFromUnknown, cleanHotDir, forgetInstalled, hotMount, hotMountFailure, hotUnmount, isLiveFiber, listHotMounts, listLiveHotMounts, resetHotState,
+  buildEnvFromUnknown, bundleDeclaredDependencyOwners, bundleLayerTargetOwners, cleanHotDir, forgetInstalled, hotMount, hotMountFailure, hotUnmount, isLiveFiber, listHotMounts, listLiveHotMounts, resetHotState,
   MAX_BLOCKED, MAX_BLOCKED_NAME, MAX_FAVORITES, MAX_NOTE, MAX_UPDATE_EXEMPT,
   mountClientOnlyDeps, purgeMarketState, readMarketState, recordInstalled, recordUpdated, writeMarketState,
   type BrokenReason, type MarketState,
@@ -40,8 +40,10 @@ import { dshHostInfo, findDshInstallDir } from './dsh-install.ts'
 import { catalogReleaseManifest, deriveHostCompatibility, DiscoveryManifestIndex, findCompatibleVersion, githubCompatibilityRevision, type HostCompatibility } from './discovery-compatibility.ts'
 import { configurePersistentLog, exportLogs, logEvent, readPersistentLog } from './log.ts'
 import { marketFetch } from './net.ts'
+import { candidateInsertedIds, findRowIdConflicts, protectedRowIds } from './row-conflicts.ts'
 import { catalogReleaseSourceOf, publishedReleaseUpdate, type CatalogReleaseSource } from './release-updates.ts'
 import { diagnosePackageManifests } from './diagnostics.ts'
+import { classifyDeclarationRemoval, DECLARATION_REMOVAL_COPY } from './declaration-removal.ts'
 import {
   BOOT_ID, acceptsManagedAddTarget, cancelActive, probePnpm, progress, provisionPnpm, runDshPlugin, setBuildEnvSource,
   type InstallResult, type PluginCommandRuntime,
@@ -100,7 +102,12 @@ import { resolveDshHome } from './home-paths.ts'
 import { asHmr, claimInstance, reloadSelf, selfReloadReply, type SelfReloadOutcome } from './self-reload.ts'
 import { readTelemetryState, sendOpened, setTelemetryEnabled, startHeartbeat, type HeartbeatOptions } from './telemetry.ts'
 import { clearWebdavSecret, readWebdavSecret, webdavSecretFor, writeWebdavSecret } from './webdav-secret.ts'
-import { detectedDebugger, detectedSupervisor, restartAllowed, scheduleRestart, servingPort, trustedRestartRequest, trustedDownloadRequest, trustedSelfUninstallRequest, selfUninstallReachableFrom, type RecoveryHandoffConfig, restartReachableFrom } from './restart.ts'
+import {
+  clearLocalBackupConfig, LocalBackupError, readLocalBackupConfig, readLocalBackupState,
+  readLocalFolderBackup, saveLocalBackupDir, writeLocalFolderBackup,
+} from './local-backup.ts'
+import { currentActionCardBridge, setActionCardBridge, type ActionCardBridge } from './action-cards.ts'
+import { detectedDebugger, detectedSupervisor, restartAllowed, scheduleRestart, servingPort, trustedRestartRequest, trustedDownloadRequest, trustedLocalFolderRequest, trustedSelfUninstallRequest, selfUninstallReachableFrom, type RecoveryHandoffConfig, restartReachableFrom } from './restart.ts'
 import type { RecoveryPlugin } from './recovery.ts'
 import { activationAfterReplace, brokenClientBundles, bundlePatchIsEmpty, checkClientBundle, defaultHostRuntimeFacts, findUnservedConfigNamespaces, hasHostHalf, hostPeerGate, isDeclaredLibraryDsh, newlyBrokenBundles, peerGateRemedy, verifyActivation } from './verify.ts'
 import {
@@ -636,7 +643,8 @@ function blockedBuilds(result: { ignoredBuilds?: unknown; stdout: string; stderr
  * refusal for a git dependency, which is the other code the approval path can
  * clear.
  */
-function failedOnBlockedBuilds(result: { exitCode: number | null; stdout: string; stderr: string }): boolean {
+function failedOnBlockedBuilds(result: { exitCode: number | null; stdout: string; stderr: string; ignoredBuilds?: readonly string[] }): boolean {
+  if (Array.isArray(result.ignoredBuilds) && result.ignoredBuilds.length > 0) return true
   const code = classifyPnpmFailure(`${result.stderr}\n${result.stdout}`, result.exitCode)?.code
   return code === 'ignored-builds' || code === 'git-prepare-not-allowed'
 }
@@ -829,7 +837,9 @@ export function mountMarketRoutes(
     journal: drainJournal,
     bootId: BOOT_ID,
     log: (level, event, detail) => logEvent(level, event, detail),
-    abortMutation: () => commands.cancelActive(),
+    abortMutation: reason => reason === 'dispose' && commands.cancelForDispose !== undefined
+      ? commands.cancelForDispose()
+      : commands.cancelActive(),
   })
   /**
    * Whether this host runs pnpm itself and so takes the market's own options
@@ -1354,7 +1364,11 @@ export function mountMarketRoutes(
     let ok: boolean
     let reason: string | undefined
     if (enabled) {
-      if (!hostReplays && listHotMounts().includes(name)) {
+      // A live mount is already up: only the durable switch has to move.
+      // `listLiveHotMounts()` — not `listHotMounts()` — so a record whose tree
+      // the composition no longer holds falls through to the mount below
+      // instead of answering "enabled" for a package nothing serves (#1317).
+      if (!hostReplays && listLiveHotMounts().includes(name)) {
         ok = true
         reason = hotMountFailure(name, dir) ?? undefined
       } else if (carrierRowIds(dir, name).length > 0) {
@@ -1904,13 +1918,16 @@ export function mountMarketRoutes(
   }
 
   /**
-   * Everything live in the running composition: market hot mounts plus
-   * bundle-layer loader entries whose fiber is up (loaded at boot). This is
-   * the source of truth for verifyActivation's `live` state — without the
-   * loader side, every boot-loaded bundle plugin would read as "restart".
+   * Names and `#<id>`s the HOST loader is running right now — the loader's own
+   * evidence alone.
+   *
+   * `liveNames()` adds the market's hot-mount records on top, which is the
+   * right answer for "is this plugin up" but not for "did the HOST already
+   * mount it": a record the market wrote and the loader no longer holds would
+   * adopt a loader entry that does not exist (#1317).
    */
-  function liveNames(): Set<string> {
-    const live = new Set(listLiveHotMounts())
+  function loaderLiveNames(): Set<string> {
+    const live = new Set<string>()
     for (const entry of host.loader.entries()) {
       if (!isLiveFiber(entry.fiber)) continue
       if (entry.options.name !== undefined) {
@@ -1940,6 +1957,20 @@ export function mountMarketRoutes(
         if (bare !== undefined && bare !== entryId) live.add(`#${bare}`)
       }
     }
+    return live
+  }
+
+  /**
+   * Everything live in the running composition: the market's own hot mounts
+   * plus the host loader's entries. This is the source of truth for
+   * verifyActivation's `live` state — without the loader side, every
+   * boot-loaded bundle plugin would read as "restart", and without the hot
+   * records a mount this process made is reported live even where the host's
+   * entry listing cannot see it.
+   */
+  function liveNames(): Set<string> {
+    const live = new Set(listLiveHotMounts())
+    for (const name of loaderLiveNames()) live.add(name)
     return live
   }
 
@@ -2092,6 +2123,50 @@ export function mountMarketRoutes(
     if (sameLoaderRows(installedIds, incomingIds)) return current
     logEvent('info', 'install', `${entry.name}: ${current} declares no row this release inserts — installing beside it`)
     return null
+  }
+
+  /**
+   * Refuse a fresh install whose bundle patch inserts a row id the host's own
+   * layers already own (#1260).
+   *
+   * The failure this prevents cannot be repaired from the market afterwards:
+   * once the row lands, the host's plugin manager page owns that id, so the
+   * marketplace's switch and uninstall are refused, and the host's own CLI
+   * rejects the profile until the row is edited by hand. Refusing before pnpm
+   * runs leaves the profile untouched.
+   *
+   * Judged on the release being installed (exact version when the route
+   * resolved one), read from the published tarball — the same artifact pnpm
+   * will install. An unreadable artifact answers "cannot tell", and the
+   * install proceeds: a registry hiccup must never become a refusal (#1012's
+   * rule for the rename check, applied here).
+   *
+   * @returns true when the request was answered with a refusal.
+   */
+  async function refuseProtectedRowConflict(
+    pkg: string,
+    target: string,
+    displayName: string,
+    region: Region,
+    response: ServerResponse,
+  ): Promise<boolean> {
+    // `target` is either the bare name (latest) or `<pkg>@<version>`.
+    const exact = target.startsWith(`${pkg}@`) ? target.slice(pkg.length + 1) : null
+    if (exact !== null && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(exact)) return false
+    const inserted = await candidateInsertedIds(routesFor(region).npmRegistry, pkg, exact)
+    if (inserted === null || inserted.length === 0) return false
+    const conflicts = findRowIdConflicts(inserted, protectedRowIds(analyzeActiveProfile()))
+    if (conflicts.length === 0) return false
+    const first = conflicts[0]!
+    const extra = conflicts.length > 1 ? `（另有 ${String(conflicts.length - 1)} 处同名行）` : ''
+    logEvent('warn', 'install-rejected',
+      `${displayName}: bundle patch inserts row id "${first.rowId}" already owned by ${first.owner}${conflicts.length > 1 ? ` (+${String(conflicts.length - 1)} more)` : ''}`)
+    sendJson(response, 409, {
+      errorCode: 'ROW_ID_CONFLICT',
+      conflicts,
+      error: `「${displayName}」的补丁里有一行 id「${first.rowId}」，与宿主「${first.owner}」已占用的受保护行同名${extra}。安装后会占用该行，可能导致开关或卸载受阻、或配置校验失败。请让插件作者为这一行改用唯一 id 后重新发布；本次未安装，现有配置未改动。 / "${displayName}" ships a patch row whose id "${first.rowId}" collides with a protected row owned by ${first.owner}${conflicts.length > 1 ? ` (plus ${String(conflicts.length - 1)} more)` : ''}. Installing it would take over that host row, which can conflict with plugin management or fail profile validation. Ask the plugin author to use a unique row id and republish; nothing was installed and your configuration was not changed.`,
+    })
+    return true
   }
 
   /**
@@ -2912,6 +2987,26 @@ export function mountMarketRoutes(
       logEvent('warn', 'install', `bundle resolution check failed: ${error instanceof Error ? error.message : String(error)}`)
       return []
     }
+  }
+
+  /**
+   * Report bystander plugins that stayed in `dependencies` but lost their
+   * `dsh.profile.bundles` row during an install, update, or uninstall (#720, #1384).
+   * Read-only: the market never writes rows back on a successful run because the
+   * host's Plugins page also switches packages off by removing that row (#696).
+   */
+  function reportDroppedBundles(
+    operation: 'install' | 'update' | 'uninstall',
+    subject: string,
+    manifestBefore: ProfileManifestSnapshot,
+    except?: ReadonlySet<string>,
+  ): string[] {
+    const dropped = bundlesDroppedFromProfile(manifestBefore, config.profile, activeProfileDir, except)
+    if (dropped.length > 0) {
+      logEvent('warn', `${operation}-bundles-dropped`,
+        `${subject}: after this ${operation} ${dropped.join(', ')} ${dropped.length === 1 ? 'is' : 'are'} still declared in dependencies but no longer in dsh.profile.bundles, so ${dropped.length === 1 ? 'it' : 'they'} will not load — the market did not write that change (#720)`)
+    }
+    return dropped
   }
 
   async function refuseWorkspaceRoot(target: string, name: string, response: ServerResponse): Promise<boolean> {
@@ -4363,6 +4458,61 @@ export function mountMarketRoutes(
 
     registerRoute({
       kind: 'exact',
+      path: '/dsh-market/local-backup',
+      handler: async (request, response) => {
+        if (request.method === 'GET') {
+          if (!sameOrigin(request) || !trustedLocalFolderRequest(request)) {
+            return sendJson(response, 403, { error: 'local folder backup is limited to same-origin local requests' })
+          }
+          return sendJson(response, 200, readLocalBackupState())
+        }
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'GET, POST' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request) || !trustedLocalFolderRequest(request)) {
+          return sendJson(response, 403, { error: 'local folder backup is limited to same-origin local requests' })
+        }
+        try {
+          const read = await readAdmittedJsonBody<{ action?: unknown; dir?: unknown }>(request, response)
+          if (!read.ok) return
+          const body = read.value
+          if (body.action === 'clear-dir') {
+            clearLocalBackupConfig()
+            return sendJson(response, 200, { ok: true, dir: null, hasFile: false, lastBackupAt: null })
+          }
+          if (body.action === 'save-dir') {
+            const state = saveLocalBackupDir(body.dir)
+            return sendJson(response, 200, { ok: true, ...state })
+          }
+          const dir = typeof body.dir === 'string' && body.dir.trim() !== ''
+            ? body.dir.trim()
+            : readLocalBackupConfig()?.dir ?? ''
+          if (body.action === 'backup') {
+            const written = writeLocalFolderBackup(dir, createProfileBackup(config.profile, activeProfileDir))
+            logEvent('info', 'local-backup', `wrote backup to ${written.file}`)
+            return sendJson(response, 200, { ok: true, ...written, hasFile: true })
+          }
+          if (body.action === 'restore') {
+            const loaded = readLocalFolderBackup(dir)
+            return sendJson(response, 200, { ok: true, dir: loaded.dir, file: loaded.file, backup: loaded.backup })
+          }
+          sendJson(response, 400, { error: 'invalid local backup action' })
+        } catch (error) {
+          const status = error instanceof LocalBackupError ? 400 : 500
+          const message = error instanceof Error ? error.message : String(error)
+          logEvent('error', 'local-backup', `local folder backup failed — ${message}`)
+          sendJson(response, status, {
+            error: message,
+            ...(error instanceof LocalBackupError ? { code: error.code } : {}),
+          })
+        }
+      },
+    }),
+
+    registerRoute({
+      kind: 'exact',
       path: '/dsh-market/webdav',
       handler: async (request, response) => {
         if (request.method === 'GET') {
@@ -5012,7 +5162,7 @@ export function mountMarketRoutes(
         // the dsh CLI) that state.json never sees.
         const patch = readUserPatchState(userPatchPath)
         const patchFlags = packagePatchFlags(host, activeProfileDir, Object.keys(installed), patch)
-        const activation: Record<string, ReturnType<typeof verifyActivation>> = {}
+        const activation: Record<string, ReturnType<typeof verifyActivation> & { hostProvided?: string }> = {}
         const live = liveNames()
         // Read once for the whole list: a per-package answer would re-read
         // every other package's manifest.
@@ -5040,6 +5190,32 @@ export function mountMarketRoutes(
         // says so (#696). Reported as off, unless it is live right now — a
         // hot mount from this session still runs until the next restart.
         const unbundled = unbundledPackages(Object.keys(installed), installedManifests, live)
+        // Where the bundles the HOST ships mount a package by name.
+        // pnpm's auto-install-peers writes a plugin's host peers into the
+        // profile as dependencies — every plugin with a
+        // `@deepseek-ai/dsh-client-*` peer pulls those in — and the bundles the
+        // host ships mount the very same packages under row ids of their own
+        // (#1367). Such a package is the bundle layer's, not the user's: a
+        // card here offers 停用/卸载 for something the profile does not decide
+        // whether to load, and the boot deliberately mounts no client-only
+        // shim over it (#1137). Fold it out with the libraries instead.
+        //
+        // Only the in-box bundles may claim a package: every community bundle
+        // mounts ITSELF by name in its own patch, so scanning the whole
+        // `dsh.profile.bundles` list would mark each user plugin as provided by
+        // itself and fold all of them out of the list. `profileBundleSet` is
+        // the second belt for that: a package the user composed as a bundle is
+        // never "host provided", whatever a layer's rows say.
+        const profileBundles = readProfileBundles(activeProfileDir)
+        const profileBundleSet = new Set(profileBundles)
+        const hostBundles = profileBundles.filter(bundle => INBOX_BUNDLES.has(bundle))
+        const hostBundleOwners = bundleLayerTargetOwners(activeProfileDir, hostBundles)
+        // A package those bundles DECLARE rather than mount — `dsh-client-ui-dockkit`
+        // is a plain dependency of `@deepseek-ai/dsh-web-app`, so no row names it
+        // and the owner map above misses it, leaving a card that reads
+        // "installed, not active" for a library the host itself needs (#1367).
+        // Same answer, second source: who declares it.
+        const hostBundleDependencies = bundleDeclaredDependencyOwners(activeProfileDir, hostBundles)
         for (const name of Object.keys(installed)) {
           const manifest = installedManifests.get(name) as { dsh?: { kind?: unknown; bundle?: unknown; client?: unknown } } | null | undefined
           const result = activationAfterReplace(
@@ -5059,11 +5235,20 @@ export function mountMarketRoutes(
           // The dsh surface is what keeps a real plugin out of this: `inert`
           // also covers a plugin that simply is not wired into the running
           // composition, and one plugin depending on another is ordinary.
-          const owner = dependencyOwners[name]
+          const owner = dependencyOwners[name] ?? hostBundleDependencies.get(name)
           activation[name] = result.state === 'inert'
             && owner !== undefined && !declaresDshSurface(name)
             ? { ...result, dependencyOf: owner }
             : result
+          // Named separately from `dependencyOf` (#634): that one answers "a
+          // plugin here pulled this in", this one "the bundle layer mounts it
+          // under a row id of its own". Both fold out of the card list, but a
+          // live bundle-mounted package is not a library and must not borrow
+          // the library's wording.
+          const hostBundle = profileBundleSet.has(name) ? undefined : hostBundleOwners.get(name)
+          if (hostBundle !== undefined && activation[name].dependencyOf === undefined && !SELF_NAMES.has(name)) {
+            activation[name] = { ...activation[name], hostProvided: hostBundle }
+          }
         }
         const diagnostics = diagnosePackageManifests([...installedManifests].map(([packageName, manifest]) => ({
           packageName,
@@ -6988,6 +7173,7 @@ export function mountMarketRoutes(
           return
         }
         let switchedCheckout: string | undefined
+        let updateLanded = false
         try {
           const read = await readAdmittedJsonBody<{
             name?: unknown
@@ -8375,6 +8561,7 @@ export function mountMarketRoutes(
               rollbackUnavailable?: string
             } | undefined
             if (ok) {
+              updateLanded = true
               invalidateUpdates()
               // Remembered, not just reported: the listing recomputes
               // activation on every page load and would otherwise call this
@@ -8386,11 +8573,17 @@ export function mountMarketRoutes(
               const staleModule = wasLive && result.liveSwap !== true
               if (staleModule) replacedWhileLive.add(name)
               else replacedWhileLive.delete(name)
-              activation = {
-                [name]: activationAfterReplace(
-                  verifyActivation(config.profile, name, liveNames(), activeProfileDir, disabled.has(name)),
-                  staleModule,
-                ),
+              if (!disposed) {
+                try {
+                  activation = {
+                    [name]: activationAfterReplace(
+                      verifyActivation(config.profile, name, liveNames(), activeProfileDir, disabled.has(name)),
+                      staleModule,
+                    ),
+                  }
+                } catch {
+                  // The host disposed this market context while reloading the updated plugin (#1360).
+                }
               }
               const after = assessProfile(config.profile, activeProfileDir)
               const risks = introducedRisks(compatibilityBefore, after)
@@ -8488,7 +8681,11 @@ export function mountMarketRoutes(
             // Same rule as the install route (#754): a failure that merely
             // MENTIONS a skipped build is not a failure ABOUT one, and offering
             // to approve it sends the user to press a button that cannot help.
-            const ignoredBuilds = ok || cancelled || !failedOnBlockedBuilds(result) ? undefined : blockedBuilds(result)
+            const ignoredBuilds = cancelled
+              ? undefined
+              : ok
+                ? (Array.isArray(result.ignoredBuilds) && result.ignoredBuilds.length > 0 ? [...result.ignoredBuilds] : undefined)
+                : failedOnBlockedBuilds(result) ? blockedBuilds(result) : undefined
             if (ok) clearBrokenPlugin(name)
             // #1093: the same leftover rows, on the update side. The old
             // version's `minimumReleaseAgeExclude` row outlives the update and
@@ -8516,13 +8713,12 @@ export function mountMarketRoutes(
             // that was running when it happened. Read-only: the list is also how
             // the official plugin page switches a package off (#696), so putting
             // rows back would undo a deliberate removal.
-            const droppedBundles = bundlesDroppedFromProfile(
-              manifestBefore, config.profile, activeProfileDir, new Set([name, ...(removedDeclaration === null ? [] : [removedDeclaration.name])]),
+            const droppedBundles = reportDroppedBundles(
+              'update',
+              name,
+              manifestBefore,
+              new Set([name, ...(removedDeclaration === null ? [] : [removedDeclaration.name])]),
             )
-            if (droppedBundles.length > 0) {
-              logEvent('warn', 'update-bundles-dropped',
-                `${name}: after this update ${droppedBundles.join(', ')} ${droppedBundles.length === 1 ? 'is' : 'are'} still declared in dependencies but no longer in dsh.profile.bundles, so ${droppedBundles.length === 1 ? 'it' : 'they'} will not load — the market did not write that change (#720)`)
-            }
             // #935: the desktop manager's removeBundle writes the bundle row
             // out FIRST and only then checks whether a live fiber still uses
             // the package — so a `bundle-in-use` refusal leaves the row gone
@@ -8654,6 +8850,10 @@ export function mountMarketRoutes(
           const message = error instanceof Error ? error.message : String(error)
           if (!inProbe()) host.logger?.warn(`[dsh-market] update failed: ${message}`)
           logEvent('error', 'update', `route error: ${message}`)
+          if (updateLanded && disposed) {
+            sendJson(response, 200, { ok: true, marketReloaded: true })
+            return
+          }
           sendJson(response, 500, { error: message })
         } finally {
           if (switchedCheckout !== undefined) startCheckoutRepair(switchedCheckout)
@@ -9405,7 +9605,7 @@ export function mountMarketRoutes(
             // must add to them, never replace them. The bare name authorizes
             // it on pnpm 10.26+ and 11.0–11.5; the key pnpm printed, when it
             // printed one, is what the others match.
-            const refused = printedBuildKeys.has(name)
+            const refused = printedBuildKeys.has(name) || commandRuntime?.hasPendingBuild?.(name) === true
             const printedKeys = printedKeysFor(name)
             if (keys.length > 0 || refused) {
               packages.push(name, ...keys, ...printedKeys)
@@ -9417,6 +9617,7 @@ export function mountMarketRoutes(
           }
           pendingRollbacks.clear()
           const approved = setAllowBuilds(config.profile, packages, activeProfileDir)
+          commandRuntime?.approveBuilds?.(requested)
           logEvent('info', 'approve-builds', `allowed build scripts: ${approved.join(', ')}`)
           sendJson(response, 200, { ok: true, approved })
         } catch (error) {
@@ -9582,6 +9783,7 @@ export function mountMarketRoutes(
             }
             pendingRollbacks.clear()
             const beforeInstalled = readInstalled(config.profile, activeProfileDir)
+            const manifestBefore = readProfileManifestSnapshot(config.profile, activeProfileDir)
             // isDisabled comes from the patch layer (#130) — keep it while the
             // lock moves into withMutationLock (#125).
             const activation = {
@@ -9750,6 +9952,7 @@ export function mountMarketRoutes(
                 logEvent('warn', 'uninstall', `${name}: could not clear its minimumReleaseAgeExclude rows — ${error instanceof Error ? error.message : String(error)}`)
               }
             }
+            const droppedBundles = reportDroppedBundles('uninstall', name, manifestBefore, new Set([name]))
             logEvent(ok || cancelled ? 'info' : 'error', 'uninstall',
               `${name} exit=${String(result.exitCode)}${cancelled ? ' CANCELLED' : ''}${ok ? ` live-removed=${String(hot)}` : cancelled ? '' : ` err=${failureDetail(result)}`}`)
             sendJson(response, ok || cancelled ? 200 : result.busy === true ? 409 : 502, {
@@ -9770,6 +9973,7 @@ export function mountMarketRoutes(
               refresh: ok && hot && hadClientPart,
               partial: cancelDiff?.partial,
               changed: cancelDiff?.changed,
+              ...(droppedBundles.length > 0 ? { droppedBundles } : {}),
               // This route had no failure sentence at all, so a recognized pnpm
               // failure during a remove reached the client as the tail of
               // pnpm's stack, like the update route before #848.
@@ -9790,6 +9994,73 @@ export function mountMarketRoutes(
         }
       },
     })),
+
+    registerRoute({
+      kind: 'exact',
+      path: '/dsh-market/remove-declaration',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' })
+          response.end()
+          return
+        }
+        if (!sameOrigin(request)) {
+          sendJson(response, 403, { error: 'Request blocked because it came from another page. Open the Market and try again. / 请求来自其他页面，已拦截。请打开插件市场重试。' })
+          return
+        }
+        try {
+          await withMutationLock(response, 'install', async () => {
+            const read = await readAdmittedJsonBody<{ name?: unknown } | null>(request, response, { invalidAsNull: true })
+            if (!read.ok) return
+            const name = typeof read.value?.name === 'string' ? read.value.name : ''
+            if (!NPM_NAME_RE.test(name)) {
+              sendJson(response, 400, { error: 'Nothing removed. The plugin name is invalid. Refresh the installed list and try again. / 移除失败。插件名无效。请刷新已安装列表后重试。' })
+              return
+            }
+            if (name === 'dsh-market' || name === 'dshmarket' || INBOX_BUNDLES.has(name)) {
+              sendJson(response, 400, { error: 'This declaration is protected because DSH or the Market uses it. Manage it under Plugins. / 此声明供 DSH 或市场使用，已保留。请到「插件」页管理。' })
+              return
+            }
+            const installed = readInstalled(config.profile, activeProfileDir)
+            const spec = Object.hasOwn(installed, name) ? installed[name] : undefined
+            const verdict = classifyDeclarationRemoval({
+              declared: spec !== undefined || readProfileBundles(activeProfileDir).includes(name),
+              loadable: hasLoadableEntry(activeProfileDir, name),
+            })
+            const copy = DECLARATION_REMOVAL_COPY[verdict]
+            if (verdict !== 'remove') {
+              sendJson(response, verdict === 'not-declared' ? 400 : 409, { error: `${copy.en} / ${copy.zh}` })
+              return
+            }
+
+            const before = readProfileManifestSnapshot(config.profile, activeProfileDir)
+            const dropped = dropFromManifest(config.profile, name, activeProfileDir)
+            if (dropped) {
+              const fresh = readMarketState(activeProfileDir)
+              const brokenPlugins = {
+                ...fresh.brokenPlugins,
+                [name]: { spec: spec ?? '', reason: 'declaration-removed' as const, at: new Date().toISOString() },
+              }
+              fresh.disabled.delete(name)
+              try {
+                writeMarketState(activeProfileDir, { ...fresh, brokenPlugins })
+              } catch (error) {
+                restoreProfileManifest(config.profile, before, activeProfileDir)
+                throw error
+              }
+              marketState.brokenPlugins = brokenPlugins
+              disabled.delete(name)
+              logEvent('info', 'remove-declaration', `${name}: ${copy.en} / ${copy.zh}`)
+            }
+            sendJson(response, 200, { ok: true, dropped, patchRowsLeft: true })
+          })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          logEvent('error', 'remove-declaration', `route error: ${message}`)
+          sendJson(response, 500, { error: 'Could not save the removal. Check access to the profile folder, then refresh the list before trying again. / 移除未能保存。请检查配置目录权限，刷新列表后再试。' })
+        }
+      },
+    }),
 
     registerRoute(captureLegacy('/dsh-market/rollback', {
       kind: 'exact',
@@ -10094,6 +10365,11 @@ export function mountMarketRoutes(
             // re-read `latest`'s manifest and refuse the very version the
             // dialog just found for this host — a loop with the user in it.
             if (npmName !== null && await refuseHostIncompatible(npmName, entry.name, requestedVersion, force, response, region, 'install-compat')) return
+            // #1260: a package that re-declares a row the host owns installs
+            // cleanly and then cannot be switched off or uninstalled. Judged
+            // on the artifact pnpm is about to install; an unreadable one
+            // proceeds (see refuseProtectedRowConflict).
+            if (npmName !== null && await refuseProtectedRowConflict(npmName, pinnedTarget, entry.name, region, response)) return
             if (await refuseWorkspaceRoot(target, entry.name, response)) return
             const beforeSpecs = readInstalled(config.profile, activeProfileDir)
             const before = new Set(Object.keys(beforeSpecs))
@@ -10348,11 +10624,13 @@ export function mountMarketRoutes(
                     // insert a second loader entry for an id the live
                     // composition already serves. An entry whose fiber is
                     // already up is ADOPTED, not re-mounted: the loader
-                    // inventory (live names and `#<id>`) is the fact
-                    // "already active this session", the same source
-                    // verifyActivation reads below.
+                    // inventory is the only evidence that the HOST mounted
+                    // anything. `liveNames()` also carries the market's own
+                    // hot-mount records, and a stale one made this adopt a
+                    // loader entry that was not there — `hot=true`, no entry,
+                    // and nothing that would ever mount one (#1317).
                     const isAdopted = (): boolean => {
-                      const names = liveNames()
+                      const names = loaderLiveNames()
                       return names.has(name)
                         || names.has(`#${name}`)
                         || bundlePatchInsertedIds(join(activeProfileDir, 'node_modules', name))
@@ -10477,6 +10755,9 @@ export function mountMarketRoutes(
               if (npmName !== null) reinstalled.add(npmName)
               for (const pkg of reinstalled) clearBrokenPlugin(pkg)
             }
+            const installTargets = new Set<string>(addedPackages)
+            if (npmName !== null) installTargets.add(npmName)
+            const droppedBundles = reportDroppedBundles('install', target, manifestBefore, installTargets)
             logEvent(ok || cancelled ? 'info' : 'error', 'install',
               `${target} exit=${String(result.exitCode)}${result.timedOut ? ' TIMEOUT' : ''}${cancelled ? ' CANCELLED' : ''}${ok ? ` hot=${String(hot)}` : cancelled ? '' : ` err=${failureDetail(result)}`}`)
             // On success a skipped build is a notice (#6); after a FAILURE the
@@ -10508,6 +10789,7 @@ export function mountMarketRoutes(
               // (#339). Empty on every healthy operation, so the client only
               // ever sees this when something really is unbootable.
               ...(() => { const orphans = orphanBundles(); return orphans.length > 0 ? { orphanBundles: orphans } : {} })(),
+              ...(droppedBundles.length > 0 ? { droppedBundles } : {}),
               // Only on a failure, and only for a subpath target: a stale
               // catalog entry produces a pnpm error that reads like the
               // user's fault (#346).
@@ -10581,6 +10863,24 @@ export function mountMarketRoutes(
     })),
   ]
 
+  /**
+   * Undo the module-level state and timers created before the route table.
+   *
+   * `buildRouteTable()` throws when another plugin already owns a path, and the
+   * host then treats this mount as failed: it never calls the disposer below.
+   * Anything set up in the body before the table therefore has to be released
+   * here too, or it outlives a market that never finished starting (#1364).
+   */
+  const releasePreamble = (): void => {
+    updateNotifications.dispose()
+    // Release Agent maintenance holds before the routes disappear. This is the
+    // disposer half of the single-finally + disposer guarantee (#411): an
+    // unloaded market must never leave an Agent parked behind a hold.
+    drainCoordinator.dispose()
+    setBuildEnvSource(previousBuildEnvSource)
+    configurePersistentLog(null)
+  }
+
   let disposers: (() => void)[]
   try {
     disposers = buildRouteTable()
@@ -10590,28 +10890,58 @@ export function mountMarketRoutes(
     // after the market is stopped (answering 401 instead of 404), and the
     // next start collides with the market's own leftovers — only a host
     // restart cleared it (#1309).
+    //
+    // The routes are not the only thing that stays live: the background update
+    // check keeps its 30s timer (it went on querying and writing to the
+    // profile's `log.ndjson` past DISPOSED, once a minute, until the host
+    // exited) and the persistent log stayed bound to this profile, so the next
+    // mount inherited a log owned by a market that had already failed. Both
+    // are released by the same code the disposer runs, not a second copy of it
+    // that can drift (#1364).
+    releasePreamble()
     for (const dispose of [...settledRoutes].reverse()) dispose()
+    void Promise.all([discoveryManifests.dispose(), githubDiscoveryManifests.dispose()])
     throw error
   }
 
+  const actionCardBridge: ActionCardBridge = {
+    readInstalled: () => readInstalled(config.profile, activeProfileDir),
+    installByUrl: async (url: string) => {
+      const syntheticSource = {
+        headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as unknown as IncomingMessage
+      const { status, payload } = await invokeLegacy('/dsh-market/install', syntheticSource, 'POST', { url })
+      const body = (payload !== null && typeof payload === 'object' ? payload : {}) as {
+        ok?: unknown; hot?: unknown; restartRequired?: unknown; error?: unknown
+      }
+      if (status >= 200 && status < 300 && body.ok === true) {
+        return {
+          ok: true,
+          hot: body.hot === true,
+          restartRequired: body.restartRequired === true || body.hot === false,
+        }
+      }
+      return {
+        ok: false,
+        error: typeof body.error === 'string' && body.error !== '' ? body.error : `HTTP ${status}`,
+      }
+    },
+  }
+  setActionCardBridge(actionCardBridge)
   startCheckoutRepair()
   const stopHeartbeat = startHeartbeat(telemetryOptions)
   instanceClaim = claimInstance(marketVersion())
   return async () => {
     disposed = true
+    if (currentActionCardBridge() === actionCardBridge) setActionCardBridge(null)
     instanceClaim?.release()
     if (swappingSelf) forgetMarketVersion()
     resetHotState()
     stopHeartbeat()
     checkoutRepairRound = undefined
     if (checkoutRepairTimer !== undefined) clearTimeout(checkoutRepairTimer)
-    updateNotifications.dispose()
-    // Release Agent maintenance holds before the routes disappear. This is the
-    // disposer half of the single-finally + disposer guarantee (#411): an
-    // unloaded market must never leave an Agent parked behind a hold.
-    drainCoordinator.dispose()
-    setBuildEnvSource(previousBuildEnvSource)
-    configurePersistentLog(null)
+    releasePreamble()
     for (const dispose of disposers) dispose()
     await Promise.all([discoveryManifests.dispose(), githubDiscoveryManifests.dispose()])
   }

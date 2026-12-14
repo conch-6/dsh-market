@@ -21,10 +21,13 @@ import { activeRegion, githubRoutesFor, rememberGithubRoute, throughProxy, type 
 import type { GitToNpmMigration, NpmRenameMigration } from './source-migration.ts'
 import { isNumericReleaseAgeWindow, readMinimumReleaseAgeMs } from './install.ts'
 import { isExactReleaseVersion, isStableReleaseVersion, selectMatureUpdate, versionMaturity, type MatureUpdateSelection, type NpmPackument } from './release-candidates.ts'
-import { hasDshManifest, profileDir, readGitResolutionCommit, readInstalled, readInstalledVersion, readLockCommits, readProfileBundles } from './profile.ts'
+import { hasDshManifest, profileDir, readGitResolutionCommit, readInstalled, readInstalledManifest, readInstalledVersion, readLockCommits, readProfileBundles } from './profile.ts'
 import { userPatchPackageReferences } from './patch.ts'
 import { activeReleaseBlockers, headlineBlocker } from './release-blockers.ts'
-import { catalogRepoKey, gitCommitOfTarget, gitRefOfTarget, gitUploadPackUrl, hasSemverSelector, hostedRepoKey, githubCommitOfTarget, githubRefOfTarget, isGenerationLink, isGitHostedSpec, lookupRepoFromUrl, parseGitHubRemote, repoOfTarget } from './sources.ts'
+import { NPM_NAME_RE, catalogRepoKey, gitCommitOfTarget, gitRefOfTarget, gitUploadPackUrl, hasSemverSelector, hostedRepoKey, githubCommitOfTarget, githubRefOfTarget, isGenerationLink, isGitHostedSpec, lookupRepoFromUrl, parseGitHubRemote, repoOfTarget } from './sources.ts'
+
+/** The market's own package names; only these get an `upstreamNewer` line. */
+const SELF_PACKAGE_NAMES: ReadonlySet<string> = new Set(['dshmarket', 'dsh-market'])
 
 export interface UpdateStatus {
   /**
@@ -130,6 +133,17 @@ export interface UpdateStatus {
    * channel the user had just left.
    */
   channelSwitch?: string
+  /**
+   * The published version of the package this `link:` checkout tracks, named
+   * only when it is NEWER than what the checkout reports.
+   *
+   * A local `link:` is a developer's own working copy: the market never
+   * offers to replace it with a registry build, and `updateAvailable` stays
+   * false. But an owner of a modified fork still needs the one fact a
+   * checkout hides — "upstream has moved past this" — without opening npm or
+   * asking someone. Reported, never offered, exactly like `newerPrerelease`.
+   */
+  upstreamNewer?: string
 }
 
 /** Compatibility facts for the running host, not the installed plugin. */
@@ -308,6 +322,45 @@ export function isUpgrade(installed: string | null, latest: string | null): bool
   if (installed === null || latest === null) return false
   const cmp = compareVersions(latest, installed)
   return cmp !== null && cmp > 0
+}
+
+/**
+ * The published version a local `link:` checkout tracks, when it is newer than
+ * the checkout's own `version`.
+ *
+ * The market never replaces a checkout — that is the whole point of `link:`,
+ * and `updateAvailable` must stay false or the header banner, "update all"
+ * and the row button would all try to install over someone's working copy.
+ * But a fork owner otherwise has no way to see that upstream has moved on
+ * without asking npm or asking someone. So this reads only the identity the
+ * checkout itself declares (`name`, which for this fork is `dshmarket`) and
+ * reports a difference under its own field.
+ *
+ * Silent on every uncertainty: no readable manifest, no `name`, a private or
+ * scoped name that is not a valid npm package, or a failed lookup all mean
+ * "say nothing" — a wrong "有新版本" on a developer's own tree is worse than
+ * no line at all.
+ */
+async function upstreamOfLinked(
+  name: string, version: string | null, profile: string, activeProfileDir: string | undefined,
+): Promise<{ upstreamNewer?: string }> {
+  // Only the market's own fork needs this: every other `link:` is a plugin
+  // the user is developing, and the catalog already has nothing to say about
+  // its registry identity.
+  if (!SELF_PACKAGE_NAMES.has(name)) return {}
+  const manifest = readInstalledManifest(profile, name, activeProfileDir)
+  const record = manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest)
+    ? manifest as Record<string, unknown> : null
+  const published = record === null ? null : record.name
+  if (typeof published !== 'string' || published === '' || !NPM_NAME_RE.test(published)) return {}
+  if (version === null) return {}
+  let latest: string | null
+  try {
+    latest = await fetchNpmLatest(published)
+  } catch {
+    return {}
+  }
+  return latest !== null && isUpgrade(version, latest) ? { upstreamNewer: latest } : {}
 }
 
 /** Drop the cached listing (after a successful install/update/uninstall). */
@@ -1049,7 +1102,7 @@ export async function checkUpdates(
         }
         return
       }
-      result[name] = { kind: 'linked', version, current: null, latest: null, updateAvailable: false }
+      result[name] = { kind: 'linked', version, current: null, latest: null, updateAvailable: false, ...(await upstreamOfLinked(name, version, profile, activeProfileDir)) }
       return
     }
     if (normalizedSpec.startsWith('link:')) {
@@ -1076,7 +1129,7 @@ export async function checkUpdates(
         }
         return
       }
-      result[name] = { kind: 'linked', version, current: null, latest: null, updateAvailable: false }
+      result[name] = { kind: 'linked', version, current: null, latest: null, updateAvailable: false, ...(await upstreamOfLinked(name, version, profile, activeProfileDir)) }
       return
     }
     // The repo behind the spec, in every supported spelling. Older regional

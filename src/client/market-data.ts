@@ -218,6 +218,10 @@ export interface UpdateStatus {
   unreleasedCommit?: string
   /** Updating this local package switches it to its matched online release. */
   restoreRequired?: boolean
+  /** A local `link:` checkout whose published upstream has moved past it.
+      Named, never offered: the market will not install over someone's
+      working copy. */
+  upstreamNewer?: string
   /** A newer release is still waiting (#945). An older mature release may
       remain available as `eligibleVersion` (#991); this names the held latest.
       `estimated` means the publication time is unknown, not a release-age ETA. */
@@ -396,6 +400,8 @@ export interface ActivationInfo {
   hot: boolean
   /** Set when this package is a library another installed plugin pulled in (#634). */
   dependencyOf?: string
+  /** The bundle that mounts this package by name — host-provided, not the profile's call (#1367). */
+  hostProvided?: string
   /** Loaded by the user's own setup, which the market cannot see (#813). */
   loadedByProfile?: true
   /** Explicit dsh.kind library, without a plugin surface. */
@@ -1843,10 +1849,15 @@ export function hostUpdateBlockedText(blocked: NonNullable<UpdateStatus['hostUpd
     : t('hostUpdateBlockedRequirement').replace('{0}', blocked.version).replace('{1}', blocked.requirement)
 }
 
+/** Whether the blocked update has a known safety-wait end for display. */
+export function profileBlockedEndKnown(blocked: { readyAt: string | null }): boolean {
+  return blocked.readyAt !== null && Number.isFinite(Date.parse(blocked.readyAt))
+}
+
 /**
  * The one plain sentence for "another release in this profile is still inside
- * the safety wait" (#1252): what to wait for, and until when. Says the time is
- * unknown when it is, instead of inventing one.
+ * the safety wait" (#1252): what to wait for, and until when. When no end can
+ * be verified, explain the uncertainty instead of promising that waiting helps (#1363).
  * @param blocked - the blocker the server named.
  * @param t - the locale lookup; `{0}` package, `{1}` version, `{2}` time.
  * @param now - injectable for tests.

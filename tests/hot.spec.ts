@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { load } from 'js-yaml'
-import { hotMount, hotUnmount, listHotMounts, mountClientOnlyDeps, parseSimplePatch, resetHotState, resolveProfileEntry } from '../src/hot.ts'
+import { bundleDeclaredDependencyOwners, hotMount, hotUnmount, listHotMounts, mountClientOnlyDeps, parseSimplePatch, patchBlockerReason, resetHotState, resolveProfileEntry, scanPatch } from '../src/hot.ts'
 import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
 
 // The harness-vendored Include class is not importable in the unit lane;
@@ -436,6 +436,46 @@ describe('mountClientOnlyDeps vs packages the bundle layer already mounts (#1137
   })
 })
 
+describe('bundleDeclaredDependencyOwners (#1367)', () => {
+  it('names the bundle that declares a package its patch never mounts', () => {
+    // `dsh-client-ui-dockkit` is a plain dependency of `@deepseek-ai/dsh-web-app`:
+    // no row names it, and the bundle itself lives in the host installation,
+    // so a profile-local owner scan cannot answer "who asked for this". The
+    // installed list then keeps a card reading "installed, not active" for a
+    // library the host needs.
+    const dir = mkdtempSync(join(tmpdir(), 'dshm-hot-'))
+    const host = mkdtempSync(join(tmpdir(), 'dshm-host-'))
+    try {
+      writeFileSync(join(host, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.0' }))
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({
+        dependencies: { '@deepseek-ai/dsh-client-ui-dockkit': '^1.0.0' },
+        dsh: { profile: { bundles: ['@deepseek-ai/dsh-web-app'] } },
+      }))
+      // Only the host holds the bundle, as a plain `dsh web` profile does.
+      const root = join(host, 'node_modules', '@deepseek-ai', 'dsh-web-app')
+      mkdirSync(root, { recursive: true })
+      writeFileSync(join(root, 'package.json'), JSON.stringify({
+        name: '@deepseek-ai/dsh-web-app',
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+        dependencies: { '@deepseek-ai/dsh-client-ui-dockkit': '^1.0.0' },
+      }))
+      writeFileSync(join(root, 'cordis.patch.yml'),
+        "- insert:\n    - id: web-app\n      name: '@deepseek-ai/dsh-web-app'\n")
+
+      const owners = bundleDeclaredDependencyOwners(dir, ['@deepseek-ai/dsh-web-app'], host)
+      expect(owners.get('@deepseek-ai/dsh-client-ui-dockkit')).toBe('@deepseek-ai/dsh-web-app')
+      // A bundle that depends on itself is not its own owner; the profile
+      // composed it, so it stays the user's to toggle.
+      expect(owners.get('@deepseek-ai/dsh-web-app')).toBeUndefined()
+      // Nothing to read means nothing hidden: the old behaviour stands.
+      expect(bundleDeclaredDependencyOwners(dir, ['@deepseek-ai/dsh-web-app'], null).size).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(host, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('hotMount activation timeout guard', () => {
   it('falls back to restart and disposes the subtree when activation never settles', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dshm-hot-'))
@@ -610,6 +650,85 @@ describe('parseSimplePatch — hot-mountable or restart-only', () => {
     expect(parseSimplePatch('')).toBeNull()
     expect(parseSimplePatch('# only a comment\n\n')).toBeNull()
     expect(parseSimplePatch('- insert:\n')).toBeNull()
+  })
+})
+
+/**
+ * #1382: two residual faults in the five shapes #1145 split the restart
+ * reason into — both are about the KEY and VALUE, not about the shape:
+ *
+ * 1. A row that overrides an existing entry (`- id: X` at column 0) carries
+ *    every field an insert row does, `name` included. The scan matched the
+ *    top-level id, then read the `name:` line under it as an unknown key
+ *    (`pending` is null for an override row), so the reason named `name` as
+ *    "a row beyond plain inserts" — for a patch whose real blocker was the
+ *    `disabled` / `config` line right below it.
+ * 2. `disabled: false` (and `enabled: true`) — a row the patch explicitly
+ *    LEAVES ON — got the sentence written for a switched-off row ("that row
+ *    stays off"). The scan recorded the key and never read the value, so the
+ *    reason contradicted the package's actual behaviour.
+ *
+ * Both made the wording depend on line order: swap `name` and `disabled` and
+ * the same file produced a different, opposite verdict.
+ */
+describe('restart reason reads the key and the value of a patch row (#1382)', () => {
+  const rows = (...lines: string[]): string => lines.join('\n')
+
+  /** dsh-scrapling's shipped patch: one override row, no insert list. */
+  const overrideRow = (order: 'name-first' | 'disabled-first'): string => order === 'name-first'
+    ? rows(
+        '- id: skill-filesystem',
+        "  name: '@deepseek-ai/dsh-skill-filesystem'",
+        '  disabled: false',
+        '  config:',
+        '    bundledSkillDir: !!js process.getBuiltinModule("node:url").fileURLToPath(new URL("node_modules/dsh-scrapling/skills", baseUrl))',
+      )
+    : rows(
+        '- id: skill-filesystem',
+        '  disabled: false',
+        "  name: '@deepseek-ai/dsh-skill-filesystem'",
+        '  config:',
+        '    bundledSkillDir: !!js process.getBuiltinModule("node:url").fileURLToPath(new URL("node_modules/dsh-scrapling/skills", baseUrl))',
+      )
+
+  const reasonOf = (patch: string): string => {
+    const scan = scanPatch(patch)
+    return scan.blocker === null ? '' : patchBlockerReason(scan.blocker, scan.key, scan.off)
+  }
+
+  it('does not blame the name field of a row that overrides an existing entry', () => {
+    const scan = scanPatch(overrideRow('name-first'))
+    expect(scan.blocker).not.toBe('other')
+    expect(scan.key).not.toBe('name')
+    expect(reasonOf(overrideRow('name-first'))).not.toContain('name)')
+    // Both field orders describe the same file, so they must say the same thing.
+    expect(reasonOf(overrideRow('name-first'))).toBe(reasonOf(overrideRow('disabled-first')))
+  })
+
+  it('reads a switch row instead of asserting it is off', () => {
+    const off = scanPatch(rows('- id: x', '  disabled: true'))
+    expect(off.blocker).toBe('disabled')
+    expect(off.off).toBe(true)
+    expect(patchBlockerReason('disabled', 'disabled', off.off)).toContain('仍然是关的')
+
+    const on = scanPatch(rows('- id: x', '  disabled: false'))
+    expect(on.blocker).toBe('disabled')
+    expect(on.off).toBe(false)
+    expect(patchBlockerReason('disabled', 'disabled', on.off)).not.toContain('仍然是关的')
+
+    const enabledOn = scanPatch(rows('- id: x', '  enabled: true'))
+    expect(enabledOn.off).toBe(false)
+    expect(patchBlockerReason('disabled', 'enabled', enabledOn.off)).not.toContain('仍然是关的')
+
+    const enabledOff = scanPatch(rows('- id: x', '  enabled: false'))
+    expect(enabledOff.off).toBe(true)
+    expect(patchBlockerReason('disabled', 'enabled', enabledOff.off)).toContain('仍然是关的')
+
+    // An expression is not a value the scan can read: say the shape, nothing else.
+    const expression = scanPatch(rows('- id: x', '  disabled: !!js process.env.OFF'))
+    expect(expression.blocker).toBe('disabled')
+    expect(expression.off).toBeUndefined()
+    expect(patchBlockerReason('disabled', 'disabled', expression.off)).not.toContain('仍然是关的')
   })
 })
 

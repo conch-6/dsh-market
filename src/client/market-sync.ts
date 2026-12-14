@@ -15,7 +15,7 @@ import {
   type MarketStatus,
   readSession,
 } from './market-data.ts'
-import { drop, enqueue, type OperationRecord, patch as patchRecord } from './operations.ts'
+import { drop, enqueue, type OperationRecord, patch as patchRecord, SETTLED_DONE_TTL_MS } from './operations.ts'
 import {
   ignoredUpdatesForBoot,
   notifyUpdatePreferencesChanged,
@@ -204,7 +204,17 @@ const knownHostIdsRef = useRef(new Set<string>())
       }
     }
 
-    const hostRecord = (operation: DrainOperationWire): OperationRecord => {
+    // The journal only records the terminal state, not the host's diagnostic.
+    // Keep a valid reason already learned for this failed task, but never
+    // mistake the earlier queue/wait message for a failure description.
+    const failureReason = (message: unknown, existing: OperationRecord | undefined): string => {
+      if (typeof message === 'string' && message.trim() !== '') return message
+      if (existing?.state === 'failed' && typeof existing.reason === 'string' && existing.reason.trim() !== '') {
+        return existing.reason
+      }
+      return t('agentDrainHistoryFailedShort')
+    }
+    const hostRecord = (operation: DrainOperationWire, existing: OperationRecord | undefined): OperationRecord => {
       const base = {
         id: `host-${operation.operationId}`,
         kind: operation.kind,
@@ -246,7 +256,7 @@ const knownHostIdsRef = useRef(new Set<string>())
       return {
         ...base,
         state: 'failed',
-        reason: operation.failure?.message ?? t('installFail'),
+        reason: failureReason(operation.failure?.message, existing),
         blockedBy: undefined,
         waitSince: undefined,
       }
@@ -257,7 +267,7 @@ const knownHostIdsRef = useRef(new Set<string>())
       for (const operation of operations) {
         if (dismissedHostRef.current.has(operation.operationId)) continue
         const existing = next.find(record => record.hostOperationId === operation.operationId)
-        const desired = hostRecord(operation)
+        const desired = hostRecord(operation, existing)
         if (existing === undefined) {
           next = enqueue(next, desired)
         } else {
@@ -265,12 +275,20 @@ const knownHostIdsRef = useRef(new Set<string>())
           next = patchRecord(next, existing.id, changes)
         }
       }
+      const currentBoot = typeof status.boot === 'string' && status.boot !== '' ? status.boot : null
+      const now = Date.now()
       for (const entry of history) {
         if (dismissedHostRef.current.has(entry.id)) continue
         const id = `host-${entry.id}`
         // A row projected while the operation was active must settle from the
         // journal, not stay queued forever because it already existed.
         const existing = next.find(record => record.id === id || record.hostOperationId === entry.id)
+        // Purely historical `succeeded` rows from an earlier host boot (or older
+        // than the retention window) are not recreated as fresh panel noise (#1372).
+        if (existing === undefined && entry.state === 'succeeded') {
+          if (currentBoot !== null && !entry.id.startsWith(`${currentBoot}-`)) continue
+          if (typeof entry.at === 'number' && Number.isFinite(entry.at) && now - entry.at > SETTLED_DONE_TTL_MS) continue
+        }
         const changes = entry.state === 'succeeded'
           // The journal does not carry the activation outcome, but a row that
           // already reported "refresh needed" must keep that report: this
@@ -280,7 +298,7 @@ const knownHostIdsRef = useRef(new Set<string>())
               : { state: 'done' as const, needsRefresh: false, blockedBy: undefined, waitSince: undefined, reason: undefined })
           : {
               state: entry.state === 'cancelled' ? 'warned' as const : 'failed' as const,
-              reason: entry.state === 'cancelled' ? t('agentDrainHistoryCancelled') : t('agentDrainHistoryFailedShort'),
+              reason: entry.state === 'cancelled' ? t('agentDrainHistoryCancelled') : failureReason(undefined, existing),
               blockedBy: undefined,
               waitSince: undefined,
             }

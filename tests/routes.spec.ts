@@ -15,7 +15,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -23,7 +23,7 @@ import { dump } from 'js-yaml'
 import { mountMarketRoutes, type MarketConfig, type MarketHost } from '../src/routes.ts'
 import { sameOrigin, setRequestGateSource } from '../src/http.ts'
 import { readMarketState, writeMarketState } from '../src/hot.ts'
-import { configurePersistentLog, readPersistentLog } from '../src/log.ts'
+import { configurePersistentLog, logEvent, readPersistentLog } from '../src/log.ts'
 import * as orderApi from '../src/order.ts'
 import * as registryApi from '../src/registry.ts'
 import * as catalogsApi from '../src/catalogs.ts'
@@ -463,6 +463,12 @@ describe('body validation — 400 contracts', () => {
       expect(jsonBody(await read()).registry).toEqual(original)
       const first = jsonBody(await read('?page=0'))
       expect(first).toMatchObject({ page: 0, pages: 3, snapshot: expect.any(String) })
+      const validations = registry.mock.calls.length
+      const warmFirst = jsonBody(await read('?page=0'))
+      // Every new page-zero request still revalidates the source. Only a
+      // confirmed identical server catalog object reuses the paging token.
+      expect(registry.mock.calls.length).toBe(validations + 1)
+      expect(warmFirst).toEqual(first)
       const next = { ...original, updated: 'next', plugins: [...plugins].reverse() }
       registry.mockResolvedValue(next)
       const newer = jsonBody(await read('?page=0'))
@@ -755,6 +761,97 @@ describe('GET /dsh-market/installed — local repository evidence', () => {
   })
 })
 
+describe('GET /dsh-market/installed — #1367 host-provided client packages', () => {
+  const installedPath = '/dsh-market/installed'
+  const hostPackage = '@deepseek-ai/dsh-client-ui-goal'
+  const plainPackage = '@deepseek-ai/dsh-client-ui-dockkit'
+
+  function activationOf(res: { body?: unknown }): Record<string, { hostProvided?: string }> {
+    return (jsonBody(res) as { activation: Record<string, { hostProvided?: string }> }).activation
+  }
+
+  /** Profile whose dependencies carry the host's own client packages, as pnpm writes them. */
+  function writeHostPeerProfile(): void {
+    writeProfile(['@deepseek-ai/dsh-web-app'])
+    writeBundle('@deepseek-ai/dsh-web-app', {
+      entries: [
+        { id: 'web-app-entry', name: '@deepseek-ai/dsh-web-app' },
+        { id: 'goal', name: hostPackage },
+      ],
+    })
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      dependencies: Record<string, string>
+    }
+    for (const name of [hostPackage, plainPackage]) manifest.dependencies[name] = '^1.0.0'
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2))
+    const goalDir = join(dir, 'node_modules', hostPackage)
+    mkdirSync(goalDir, { recursive: true })
+    writeFileSync(join(goalDir, 'package.json'), JSON.stringify({
+      name: hostPackage, version: '1.0.0', dsh: { client: { inject: [] } },
+    }, null, 2))
+    const plainDir = join(dir, 'node_modules', plainPackage)
+    mkdirSync(plainDir, { recursive: true })
+    writeFileSync(join(plainDir, 'package.json'), JSON.stringify({
+      name: plainPackage, version: '1.0.0',
+    }, null, 2))
+  }
+
+  it('names the bundle that mounts a host peer, so the card list can fold it out', async () => {
+    // Every plugin with a `@deepseek-ai/dsh-client-*` peer makes pnpm write the
+    // host's own client packages into the profile. The host's web-app bundle
+    // mounts those same packages under its own row ids, so they are not the
+    // user's plugins: a card for one offers 停用/卸载 for something the profile
+    // does not decide whether to load (the boot mounts no shim over it either,
+    // #1137). The flag is set from bundle ownership, so it holds for the live
+    // state these read as on a running host as well as for the inert one a
+    // test host produces.
+    writeHostPeerProfile()
+
+    const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
+    expect(res.status).toBe(200)
+    const activation = activationOf(res)
+    expect(activation[hostPackage]?.hostProvided).toBe('@deepseek-ai/dsh-web-app')
+    // Ownership is the criterion, not the scope: a host-scope package no
+    // bundle mounts or declares keeps its own card.
+    expect(activation[plainPackage]?.hostProvided).toBeUndefined()
+  })
+
+  it('never marks the market itself, which its own bundle patch names', async () => {
+    writeStandardProfile()
+    writeBundle('dshmarket', { entries: [{ id: 'market', name: 'dshmarket' }] })
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      dependencies: Record<string, string>
+      dsh: { profile: { bundles: string[] } }
+    }
+    manifest.dependencies.dshmarket = '^1.0.0'
+    manifest.dsh.profile.bundles = [...manifest.dsh.profile.bundles, 'dshmarket']
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2))
+
+    const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
+    expect(res.status).toBe(200)
+    expect(activationOf(res).dshmarket?.hostProvided).toBeUndefined()
+  })
+
+  it('never folds out a community bundle the user composed', async () => {
+    // Every community bundle names ITSELF in its own patch, so an owner map
+    // built from the whole `dsh.profile.bundles` list answers "provided by
+    // dsh-loop" for dsh-loop itself — and the card list then drops every
+    // plugin the user installed. Ownership has to mean "the host ships it".
+    writeProfile(['@deepseek-ai/dsh-base', 'dsh-loop', 'dsh-context'])
+    writeBundle('@deepseek-ai/dsh-base', {
+      entries: [{ id: 'base-entry', name: '@deepseek-ai/dsh-base' }],
+    })
+    writeBundle('dsh-loop', { entries: [{ id: 'dsh-loop', name: 'dsh-loop' }] })
+    writeBundle('dsh-context', { entries: [{ id: 'dsh-context', name: 'dsh-context' }] })
+
+    const res = await hit(routes, installedPath, { method: 'GET', url: installedPath })
+    expect(res.status).toBe(200)
+    const activation = activationOf(res)
+    expect(activation['dsh-loop']?.hostProvided).toBeUndefined()
+    expect(activation['dsh-context']?.hostProvided).toBeUndefined()
+  })
+})
+
 describe('GET /dsh-market/installed — #1147 local description', () => {
   const installedPath = '/dsh-market/installed'
 
@@ -877,6 +974,88 @@ describe('POST /dsh-market/startup-repair/dismiss (#1333)', () => {
       expect((await hit(desktop, path, post(path, invalid))).status).toBe(400)
     }
     expect(dismissStartupRepair).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /dsh-market/remove-declaration (#1278)', () => {
+  const path = '/dsh-market/remove-declaration'
+
+  it('drops both declarations, keeps patch rows and package files, and records the removal across restart', async () => {
+    writeProfile(['missing-plugin', 'other-plugin'])
+    writeBundle('missing-plugin', { entries: [] })
+    const leftover = join(dir, 'node_modules', 'missing-plugin', 'package.json')
+    const patch = join(dir, 'cordis.patch.yml')
+    const patchText = '- insert:\n    - id: missing-row\n      name: missing-plugin\n'
+    writeFileSync(patch, patchText)
+    writeMarketState(dir, { disabled: new Set(['missing-plugin', 'other-plugin']), groups: {}, groupOrder: [] })
+    const commands = vi.fn<PluginCommandRuntime['runPlugin']>()
+    routes = mount({ runPlugin: commands } as PluginCommandRuntime).routes
+
+    const res = await hit(routes, path, post(path, { name: 'missing-plugin' }))
+    expect(res.status).toBe(200)
+    expect(res.json()).toEqual({ ok: true, dropped: true, patchRowsLeft: true })
+    expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))).toEqual({
+      name: 'web-profile', dependencies: { 'other-plugin': '^1.0.0' },
+      dsh: { profile: { bundles: ['other-plugin'] } },
+    })
+    expect(readFileSync(patch, 'utf8')).toBe(patchText)
+    expect(existsSync(leftover)).toBe(true)
+    expect(commands).not.toHaveBeenCalled()
+    expect(readMarketState(dir).disabled).toEqual(new Set(['other-plugin']))
+    const installedPath = '/dsh-market/installed'
+    const installed = await hit(mount().routes, installedPath, { method: 'GET', url: installedPath })
+    expect(jsonBody(installed).brokenPlugins).toEqual({
+      'missing-plugin': { spec: '^1.0.0', reason: 'declaration-removed', at: expect.any(String) },
+    })
+    expect((await hit(routes, path, post(path, { name: 'missing-plugin' }))).status).toBe(400)
+  })
+
+  it('allows a bundle-only declaration and directs loadable plugins to Uninstall', async () => {
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      dependencies: { 'live-plugin': '^2.0.0' },
+      dsh: { profile: { bundles: ['bundle-only', 'live-plugin'] } },
+    }))
+    const live = join(dir, 'node_modules', 'live-plugin')
+    mkdirSync(live, { recursive: true })
+    writeFileSync(join(live, 'package.json'), JSON.stringify({ name: 'live-plugin', main: 'index.js' }))
+    writeFileSync(join(live, 'index.js'), '')
+    const conflict = await hit(routes, path, post(path, { name: 'live-plugin' }))
+    expect(conflict.status).toBe(409)
+    expect(jsonBody(conflict).error).toMatch(/uninstall.*卸载/i)
+
+    expect((await hit(routes, path, post(path, { name: 'bundle-only' }))).status).toBe(200)
+    expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))).toEqual({
+      dependencies: { 'live-plugin': '^2.0.0' }, dsh: { profile: { bundles: ['live-plugin'] } },
+    })
+    expect(readMarketState(dir).brokenPlugins).toMatchObject({ 'bundle-only': { spec: '', reason: 'declaration-removed' } })
+  })
+
+  it('requires a same-origin POST and refuses invalid names and the market itself', async () => {
+    writeProfile(['dsh-market', 'dshmarket', '@deepseek-ai/dsh-base'])
+    const manifest = join(dir, 'package.json')
+    const before = readFileSync(manifest, 'utf8')
+    const get = await hit(routes, path, { method: 'GET', url: path })
+    expect(get.status).toBe(405)
+    expect(get.headers.allow).toBe('POST')
+    expect((await hit(routes, path, { ...post(path, { name: 'dshmarket' }), origin: 'https://other.example' })).status).toBe(403)
+    for (const body of [null, {}, { name: '../plugin' }, { name: 'dsh-market' }, { name: 'dshmarket' }, { name: '@deepseek-ai/dsh-base' }]) {
+      expect((await hit(routes, path, post(path, body))).status).toBe(400)
+    }
+    expect(readFileSync(manifest, 'utf8')).toBe(before)
+  })
+
+  it('restores the declarations if the removal notice cannot be saved', async () => {
+    writeProfile(['missing-plugin'])
+    const statePath = join(dir, '.dsh-market', 'state.json')
+    mkdirSync(statePath, { recursive: true })
+
+    expect((await hit(routes, path, post(path, { name: 'missing-plugin' }))).status).toBe(500)
+    expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))).toMatchObject({
+      dependencies: { 'missing-plugin': '^1.0.0' },
+      dsh: { profile: { bundles: ['missing-plugin'] } },
+    })
+    rmdirSync(statePath)
+    expect((await hit(routes, path, post(path, { name: 'missing-plugin' }))).status).toBe(200)
   })
 })
 
@@ -1995,6 +2174,49 @@ describe('a route that cannot be registered takes the ones before it with it (#1
 
     expect(attempts).toBeGreaterThan(1)
     expect([...live.keys()]).toEqual([])
+  })
+
+  it('releases the update check and persistent log it had already set up (#1364)', async () => {
+    vi.useFakeTimers()
+    try {
+      // The profile asks for background update checks, so the monitor binds a
+      // timer at mount; without that flag there is nothing to leak here.
+      writeMarketState(dir, { ...readMarketState(dir), backgroundUpdateChecks: true })
+
+      const live = new Map<string, RouteHandler>()
+      let attempts = 0
+      const host: MarketHost = {
+        webServer: {
+          register(route) {
+            attempts += 1
+            if (attempts === 2) throw new Error(`duplicate exact route "${route.path}"`)
+            live.set(route.path, route.handler)
+            return () => { live.delete(route.path) }
+          },
+        },
+        loader: { entries: () => [] },
+        plugin: () => ({ await: async () => undefined, dispose: async () => undefined }),
+      }
+
+      expect(() => mountMarketRoutes(host, { profile: 'web', profileDirectory: dir, region: 'global' })).toThrow(/duplicate exact route/)
+      expect([...live.keys()]).toEqual([])
+
+      // The check is a timer, so a leftover one has no other handle: it was
+      // still re-arming here, and once a minute it queried an update source
+      // and wrote the failure into the profile's log.ndjson from a market the
+      // host had already marked failed, until the host exited.
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(vi.getTimerCount()).toBe(0)
+
+      // The persistent log was bound to this profile before the route table, so
+      // a failure left the module writing into a market that never started.
+      const logFile = join(dir, '.dsh-market', 'log.ndjson')
+      logEvent('warn', 'after-failure', 'still bound')
+      expect(readPersistentLog(logFile).join('\n')).not.toContain('after-failure')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

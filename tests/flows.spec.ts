@@ -48,6 +48,11 @@ const fake = vi.hoisted(() => ({
    * reconcile losing a row (#720). Consumed once.
    */
   dropBundleRowAfterAdd: null as string | null,
+  /**
+   * After the next successful remove, drop this bystander package from
+   * `dsh.profile.bundles` while leaving it in `dependencies` (#1384). Consumed once.
+   */
+  dropBundleRowAfterRemove: null as string | null,
   /** Answer every http(s) add with this stderr instead (a failure that is NOT the integrity one). */
   tarballFailsWith: '',
   /** Simulate pnpm minimumReleaseAge: adds resolve to the ALREADY INSTALLED version, exit 0. */
@@ -361,6 +366,13 @@ vi.mock('../src/dsh-cli.ts', async (importOriginal) => {
         return { exitCode: 1, timedOut: false, stdout: '', cancelled: false, stderr }
       }
       removeDep(target)
+      if (fake.dropBundleRowAfterRemove !== null) {
+        const manifest = readManifest()
+        const bundles = manifest.dsh?.profile?.bundles ?? []
+        manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: bundles.filter(row => row !== fake.dropBundleRowAfterRemove) } }
+        writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify(manifest))
+        fake.dropBundleRowAfterRemove = null
+      }
       return ok
     }
     // cmd === 'add'
@@ -991,6 +1003,7 @@ beforeEach(() => {
   fake.tarballs = {}
   fake.tarballWithoutIntegrity = false
   fake.dropBundleRowAfterAdd = null
+  fake.dropBundleRowAfterRemove = null
   fake.tarballFailsWith = ''
   fake.staleUpdates = false
   fake.releaseHold = null
@@ -2284,6 +2297,56 @@ describe('install flow', () => {
     expect(hot.failNext).toBe(false)
   })
 
+  it('adopts a loader entry, never the market\'s own hot record, on reinstall (#1317)', async () => {
+    // (b) in the issue: the adopt check read `liveNames()`, which STARTS from
+    // `listLiveHotMounts()` — the market's memory of what IT mounted. When that
+    // record outlives the loader entries it describes (a recomposition dropped
+    // them), an install adopted a loader entry that did not exist: `hot=true`,
+    // no bundle in `ctx.loader.entries()`, and nothing that would ever mount
+    // one. Adoption has to be decided on the loader's own evidence.
+    bed.dispose()
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    bed = createTestbed({ hostReplayWaitMs: 0 })
+    // The market mounted this package earlier in this process; the loader holds
+    // no entry for it now (`loaderEntries` empty is the replayed-away state).
+    hot.mounts.push('dsh-loop')
+    hot.failNext = true
+    const r = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
+    expect(r.status).toBe(200)
+    // Consuming `failNext` proves a fresh hotMount was attempted; a mount that
+    // fails must not be reported hot just because the record says it is up.
+    expect(hot.failNext).toBe(false)
+    expect(r.json.hot).toBe(false)
+  })
+
+  it('does not keep reporting an adopted entry live after a later replay drops it (#1317)', async () => {
+    // (a) in the issue: the host's own replay mounted the entry, the install
+    // adopted it and answered hot=true, and a later recomposition took the
+    // entry away again. The install reply is a moment-in-time verdict, but the
+    // installed list must not keep promising live: adoption leaves no market
+    // record behind, so every later read is answered by the loader again.
+    bed.dispose()
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: { '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } } }
+    bed = createTestbed({ hostReplayWaitMs: 5000 })
+    const adoptedEntry = { options: { id: 'dsh-loop', name: 'dsh-loop' } as never, fiber: {}, update: vi.fn() }
+    const replay = setTimeout(() => {
+      bed.loaderEntries.push(adoptedEntry)
+    }, 600)
+    try {
+      const r = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
+      expect(r.status).toBe(200)
+      expect(r.json.hot).toBe(true)
+      expect(hot.mounts).not.toContain('dsh-loop')
+
+      // The later recomposition: the loader no longer holds the adopted row.
+      bed.loaderEntries.splice(bed.loaderEntries.indexOf(adoptedEntry), 1)
+      const listed = await bed.dispatch('GET', '/dsh-market/installed')
+      expect(listed.json.activation['dsh-loop'].state).not.toBe('live')
+    } finally {
+      clearTimeout(replay)
+    }
+  })
+
   it('waits for the profile watcher to drop the uninstalled entry before uninstall returns (#1317)', async () => {
     bed.dispose()
     fake.repos['github:o/dsh-patchy'] = {
@@ -3072,6 +3135,58 @@ describe('update flow — no npm publishing required', () => {
     expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles ?? []).not.toContain('dsh-manual')
   })
 
+  it('names a bystander bundle row that vanished during an install (#1384)', async () => {
+    const other = join(fake.profileDir, 'node_modules', 'dsh-manual')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'package.json'), JSON.stringify({ name: 'dsh-manual', version: '0.21.1', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    const manifest = readManifestAt(fake.profileDir)
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      ...manifest,
+      dependencies: { ...manifest.dependencies, 'dsh-manual': '^0.21.1' },
+      dsh: { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: [...(manifest.dsh?.profile?.bundles ?? []), 'dsh-manual'] } },
+    }))
+    fake.npm['dsh-share'] = {
+      latest: '1.0.0',
+      versions: { '1.0.0': { manifest: { dsh: { bundle: { patch: './cordis.patch.yml' } }, main: 'lib/index.js' }, artifacts: ['lib/index.js'] } },
+    }
+    fake.dropBundleRowAfterAdd = 'dsh-manual'
+
+    const r = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/h/dsh-share' })
+
+    expect(r.status).toBe(200)
+    expect(r.json.ok).toBe(true)
+    expect(r.json.droppedBundles).toEqual(['dsh-manual'])
+    const logs = await bed.dispatch('GET', '/dsh-market/logs')
+    expect(logs.text).toContain('install-bundles-dropped')
+    expect(logs.text).toContain('after this install dsh-manual')
+    // Read-only: report the loss without writing the row back.
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles ?? []).not.toContain('dsh-manual')
+  })
+
+  it('names a bystander bundle row that vanished during an uninstall (#1384)', async () => {
+    const other = join(fake.profileDir, 'node_modules', 'dsh-manual')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(join(other, 'package.json'), JSON.stringify({ name: 'dsh-manual', version: '0.21.1', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    const manifest = readManifestAt(fake.profileDir)
+    writeFileSync(join(fake.profileDir, 'package.json'), JSON.stringify({
+      ...manifest,
+      dependencies: { ...manifest.dependencies, 'dsh-manual': '^0.21.1' },
+      dsh: { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: [...(manifest.dsh?.profile?.bundles ?? []), 'dsh-manual'] } },
+    }))
+    fake.dropBundleRowAfterRemove = 'dsh-manual'
+
+    const r = await bed.dispatch('POST', '/dsh-market/uninstall', { name: 'dsh-loop' })
+
+    expect(r.status).toBe(200)
+    expect(r.json.ok).toBe(true)
+    expect(r.json.droppedBundles).toEqual(['dsh-manual'])
+    const logs = await bed.dispatch('GET', '/dsh-market/logs')
+    expect(logs.text).toContain('uninstall-bundles-dropped')
+    expect(logs.text).toContain('after this uninstall dsh-manual')
+    // Read-only: report the loss without writing the row back.
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles ?? []).not.toContain('dsh-manual')
+  })
+
   it('shows the classifier sentence for a recognized pnpm failure, not the stack tail (#848)', async () => {
     // The report: a `patchedDependencies` key pinned to a version the update
     // moves past makes pnpm refuse the WHOLE command, and the market has a
@@ -3580,6 +3695,21 @@ describe('update flow — no npm publishing required', () => {
     expect(adds).toHaveLength(1)
   })
 
+  it('does not dispatch a rollback when Desktop cannot start the requested update', async () => {
+    advanceNpmLatest('1.2.0')
+    bed.dispose()
+    const directory = profileDir('web')
+    const runtime = createOfficialDesktopRuntime(() => undefined, 'web', directory)
+    const calls = vi.spyOn(runtime, 'runPlugin')
+    bed = createTestbed({}, runtime)
+
+    const result = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(result.status).toBe(502)
+    const mutations = calls.mock.calls.map(([, args]) => args).filter(([command]) => command !== 'store')
+    expect(mutations).toEqual([['add', 'dsh-loop@1.2.0']])
+  })
+
   it('does not try to restore a profile pnpm refused for release-age (#919)', async () => {
     // Desktop's manager DID run pnpm; pnpm then exited 1 on
     // ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION without writing anything.
@@ -3790,15 +3920,27 @@ describe('update flow — no npm publishing required', () => {
       expect(adds).toHaveLength(2)
     })
 
-    it('says the time is unknown rather than inventing one', async () => {
+    it.each([
+      'sometime-yesterday',
+      'undefined, within the minimumReleaseAge cutoff (2026-11-18T04:56:47.000Z)',
+      '2026-02-30T04:56:47.000Z',
+    ])('reports an unverified wait on the first failure and later refusal (#1363): %s', async publishedAt => {
       advanceNpmLatest('1.2.0')
       const adds: string[][] = []
-      desktopRefusing(() => refusal('sometime-yesterday'), adds)
+      desktopRefusing(() => refusal(publishedAt), adds)
       pinInLockfile()
-      expect((await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })).status).toBe(502)
+      const first = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+      expect(first.status).toBe(502)
+      expect(String(first.json.error)).toContain('无法确认安全等待期结束时间')
+      expect(String(first.json.error)).toContain('发布时间信息可能缺失')
+      expect(String(first.json.error)).toContain('dsh-mobile-plugin@0.5.71')
+      expect(String(first.json.error)).toContain('不是你要装的这个插件')
+      expect(String(first.json.error)).toContain('请导出日志反馈')
       const second = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
       expect(second.status).toBe(409)
-      expect(String(second.json.error)).toContain('时间未知')
+      expect(String(second.json.error)).toContain('发布时间信息可能缺失')
+      expect(String(second.json.error)).toContain('waiting alone may not help')
+      expect(String(second.json.error)).not.toContain('Updates wait until')
       expect(second.json.profileBlocked).toMatchObject({ name: 'dsh-mobile-plugin', readyAt: null })
       expect(adds).toHaveLength(1)
     })
@@ -4632,7 +4774,10 @@ describe('update flow — no npm publishing required', () => {
     expect(fake.calls.some(call => call.some(arg => /themer@(latest|9\.9\.9)/.test(arg)))).toBe(false)
   })
 
-  it('re-resolves a floating git spec with `add` on a host that refuses `update` (#786)', async () => {
+  it.each([
+    'git+https://gitea.example.com/me/themer.git',
+    'github:example/collection#stock-stable&path:/plugins/themer',
+  ])('re-resolves %s through the official desktop update route (#786, #1362)', async target => {
     // The official desktop profile's in-process manager takes exactly
     // `add <target>` or `remove <target>` and answers anything else with exit
     // 127 (official-desktop.ts). The in-place re-resolve above went out as
@@ -4647,11 +4792,10 @@ describe('update flow — no npm publishing required', () => {
     // commit alone, while `pnpm add <that identical spec>` re-resolved it to
     // the new HEAD. So the re-resolve is expressible as `add <spec>`, which
     // this host does take.
-    const gitea = 'git+https://gitea.example.com/me/themer.git'
-    fake.repos[gitea] = { name: 'themer', manifest: { dsh: {}, main: 'index.js' }, artifacts: ['index.js'] }
+    fake.repos[target] = { name: 'themer', manifest: { dsh: {}, main: 'index.js' }, artifacts: ['index.js'] }
     const manifestPath = join(profileDir('web'), 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-    manifest.dependencies = { ...(manifest.dependencies ?? {}), themer: gitea }
+    manifest.dependencies = { ...(manifest.dependencies ?? {}), themer: target }
     writeFileSync(manifestPath, JSON.stringify(manifest))
     mkdirSync(join(profileDir('web'), 'node_modules', 'themer'), { recursive: true })
     writeFileSync(
@@ -4686,10 +4830,10 @@ describe('update flow — no npm publishing required', () => {
     const updated = await bed.dispatch('POST', '/dsh-market/update', { name: 'themer' })
     expect(updated.status).toBe(200)
     expect(fake.calls.at(-1)?.[0], 'this host takes `add`; `update` is refused before pnpm runs').toBe('add')
-    expect(fake.calls.at(-1)).toContain(gitea)
+    expect(fake.calls.at(-1)).toContain(target)
     expect(fake.calls.some(call => call[0] === 'update')).toBe(false)
     // Still an in-place re-resolve: the remote stays the source.
-    expect(installedSpec('themer')).toBe(gitea)
+    expect(installedSpec('themer')).toBe(target)
     const ran = fake.calls.map(call => call.join(' ')).join('\n')
     expect(ran).not.toContain('themer@latest')
   })
@@ -12634,6 +12778,63 @@ describe('a pinned install is judged on its own release, not on latest (#581)', 
     expect(answer.status, JSON.stringify(answer.json)).toBe(200)
     expect(answer.json).toMatchObject({ ok: true, marketReloaded: true })
     expect(installedSpec('dsh-loop')).toBe('^1.0.0')
+  })
+
+  it('keeps an applied update as succeeded with marketReloaded when HMR unloads the market mid-update (#1360)', async () => {
+    const pkg = { dsh: {}, main: 'lib/index.js' }
+    fake.npm['dsh-loop'] = {
+      latest: '1.0.0',
+      versions: {
+        '1.0.0': { manifest: pkg, artifacts: ['lib/index.js'] },
+        '2.0.0': { manifest: pkg, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: '1.0.0' })).status).toBe(200)
+    fake.npm['dsh-loop']!.latest = '2.0.0'
+    const oldTime = new Date(Date.now() - 72 * 3_600_000).toISOString()
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(JSON.stringify({
+      version: '2.0.0',
+      'dist-tags': { latest: '2.0.0' },
+      versions: { '1.0.0': { version: '1.0.0' }, '2.0.0': { version: '2.0.0' } },
+      time: { '1.0.0': oldTime, '2.0.0': oldTime },
+    }), { status: 200 })))
+
+    const cancelActive = vi.fn(() => true)
+    const cancelForDispose = vi.fn(() => false)
+    let updateBed!: ReturnType<typeof createTestbed>
+    updateBed = createTestbed({ desktopHost: true }, {
+      runPlugin: async (profile, argv) => {
+        const res = await runDshPlugin(profile, argv)
+        if (argv[0] === 'add' && argv[1]?.startsWith('dsh-loop@2.0.0')) {
+          // Simulate host HMR unloading the market right before updateBundle resolves `applied`.
+          updateBed.dispose()
+          updateBed.loaderEntries.push({
+            options: { id: 'other' },
+            get fiber() {
+              throw new Error('cannot get required service "loader" in inactive context')
+            },
+          } as never)
+          return { ...res, exitCode: 0, cancelled: false, liveSwap: true }
+        }
+        return res
+      },
+      probePnpm: () => Promise.resolve(true),
+      provisionPnpm: () => Promise.resolve({ ok: true }),
+      cancelActive,
+      cancelForDispose,
+    }, agentsService([]))
+
+    try {
+      const answer = await updateBed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', busyPolicy: 'drain' })
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200)
+      expect(answer.json).toMatchObject({ ok: true, marketReloaded: true })
+      expect(answer.json.cancelled).toBeUndefined()
+      expect(answer.json.failureCode).toBeUndefined()
+      expect(cancelActive).not.toHaveBeenCalled()
+      expect(cancelForDispose).toHaveBeenCalledTimes(1)
+    } finally {
+      updateBed.dispose()
+    }
   })
 })
 
