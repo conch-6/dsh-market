@@ -27,7 +27,6 @@ import {
   setUpdateNotificationsEnabled,
   setUpdateNotificationsIntervalHours,
 } from './update-notifications.ts'
-import { MarketLogo } from './MarketLogo.tsx'
 import { writeSidebarTipDismissed } from './market-helpers.ts'
 import { useOrgPolicy } from './org-policy.ts'
 import { activationMeta, HostDependencyDiagnostics } from './MarketStatusParts.tsx'
@@ -139,14 +138,9 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
   return (
     <>
       <div ref={headRef} className={css.head}>
-        {/* The logo title row, on every surface: the sidebar and the Plugins
-            page tab carry the same heading, so either one reads as the market. */}
+        {/* The heading (logo, title and tagline) is hidden by the local fork. */}
         {(
         <div className={css.headTop}>
-        <div className={css.titleRow}>
-          <MarketLogo size={18} ambient style={{ flexShrink: 0 }} />
-          <h2 className={css.title}>{t('nav')}</h2>
-          </div>
           <div className={css.titleActions}>
           {/* A quiet pointer back to the project — most visitors reach the
               market through a client that embeds it, with no other way to
