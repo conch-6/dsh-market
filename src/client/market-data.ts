@@ -333,6 +333,8 @@ export interface MarketStatus {
   checkoutRecovery?: CheckoutRecoveryStatus
   /** The market's own version — rendered in the heading so screenshots carry it. */
   version?: string
+  /** Published upstream version when it is newer than this checkout; reported only, never an update button. */
+  upstreamNewer?: string
   /** Whether the profile package manager owns the market dependency. */
   selfManaged?: boolean
   /** Legacy single prefix for browser bundles predating githubRoutes. */

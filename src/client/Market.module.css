@@ -585,6 +585,7 @@
 .marketVersionGroup{display:inline-flex;align-items:center;gap:6px}
 .marketVersionUpdate{padding:0;border:none;background:none;font:inherit;font-size:12px;line-height:20px;color:var(--dsw-alias-brand-primary,#4f6ef7);cursor:pointer}
 .marketVersionUpdate:hover{text-decoration:underline}
+.marketVersionNewer{font:inherit;font-size:12px;line-height:20px;color:var(--dsw-alias-brand-primary,#4f6ef7);white-space:nowrap}
 .marketVersionUpdate:disabled{color:var(--dsw-alias-label-tertiary,#8b93a1);cursor:default;text-decoration:none}
 .marketVersionWait{font-size:12px;line-height:20px;color:var(--dsw-alias-label-secondary,#5c6570)}
 .repoLink{font-size:12px;line-height:20px;color:var(--dsw-alias-label-tertiary,#8b93a1);text-decoration:none;flex-shrink:0}

@@ -85,6 +85,7 @@ import { applyProfileBlockers, checkUpdates, isUpdatablePlugin, compareVersions,
 import { isExactReleaseVersion, isStableReleaseVersion } from './release-candidates.ts'
 import { createUpdateNotificationMonitor } from './update-notifications.ts'
 import { DEFAULT_UPDATE_CHECK_INTERVAL_HOURS, isUpdateCheckIntervalHours } from './update-notification-settings.ts'
+import { createUpstreamLatestMonitor } from './upstream-latest.ts'
 import { createThemeManager, type LoaderEntry } from './themes.ts'
 import {
   DEFAULT_BODY_STALL_TIMEOUT_MS,
@@ -3766,6 +3767,7 @@ export function mountMarketRoutes(
       return { updates, ...(lookupFailed ? { error: 'Plugin sources could not be checked. Try again later.' } : {}) }
     },
   })
+  const upstreamLatest = createUpstreamLatestMonitor()
 
   /**
    * Pre-install host compatibility refusal, shared by the update route and
@@ -6858,6 +6860,12 @@ export function mountMarketRoutes(
           // there. Reported so a bug report can say which host generation it
           // came from instead of leaving the difference invisible.
           settingsNamespace: settingsNamespaceState(),
+          // The published upstream of this checkout, reported (never offered)
+          // when it has moved ahead. Read from the periodic cache, so opening
+          // the market does not query npm again.
+          ...(isUpgrade(marketVersion(), upstreamLatest.snapshot().latest)
+            ? { upstreamNewer: upstreamLatest.snapshot().latest }
+            : {}),
           installed,
         })
       },
@@ -11071,6 +11079,7 @@ export function mountMarketRoutes(
    */
   const releasePreamble = (): void => {
     updateNotifications.dispose()
+    upstreamLatest.dispose()
     // Release Agent maintenance holds before the routes disappear. This is the
     // disposer half of the single-finally + disposer guarantee (#411): an
     // unloaded market must never leave an Agent parked behind a hold.
@@ -11144,6 +11153,5 @@ export function mountMarketRoutes(
     await Promise.all([discoveryManifests.dispose(), githubDiscoveryManifests.dispose()])
   }
 }
-
 
 

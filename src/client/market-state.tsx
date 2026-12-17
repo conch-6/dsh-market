@@ -908,6 +908,8 @@ const t = props.t
    */
   const [version, setVersionState] = useState<string | null>(() => cachedMarketVersion)
   const setVersion = useCallback(cacheState(value => { cachedMarketVersion = value }, setVersionState), [])
+  /** Upstream npm version newer than this checkout; heads-up only for local forks. */
+  const [upstreamNewer, setUpstreamNewer] = useState<string | null>(null)
   /**
    * The catalog's own build date (#712). The version on a card is the
    * catalog's copy, not a live npm lookup, so a plugin published after the
@@ -1454,7 +1456,7 @@ const t = props.t
     timeRange, toggleRestart, toggled, toggledDone, togglingName, uiLocale, unbundledNames,
     updateCheck, updateExemptError, updateExemptErrorDone, updateExemptNames, updateExemptNotice,
     updateExemptNoticeDone, updateExemptOpGen, updateIdleStrikes, updateNotes, updatedNames, updates,
-    updatingAll, updatingName, version, visibleCats, webdavInFlight, webdavNeedsPassword,
+    updatingAll, updatingName, upstreamNewer, setUpstreamNewer, version, visibleCats, webdavInFlight, webdavNeedsPassword,
     webdavPassword, webdavPasswordUsable, webdavSaved, webdavUrl, webdavUser, whyOpen,
   } as const
 }

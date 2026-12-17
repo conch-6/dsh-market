@@ -50,7 +50,7 @@ type MarketSyncIn = { props: MarketSectionProps }
     'setRemovingName' | 'setRestartEnabled' | 'setRestartNames' | 'setRestartNoticeDismissed' |
     'setRestartReachable' | 'setShowTop' | 'setStartupRepair' | 'setSupervisor' |
     'setThemesFullscreen' | 'setToggleRestart' | 'setUpdatedNames' | 'setUpdatingName' |
-    'setVersion' | 'settledHostRef' | 'sortDir' | 'sortField' | 'startupRepair' | 'statusRef' |
+    'setUpstreamNewer' | 'setVersion' | 'settledHostRef' | 'sortDir' | 'sortField' | 'startupRepair' | 'statusRef' |
     'surface' | 't' | 'tab' | 'themeSortDir' | 'themeSortField' | 'themeTimeRange' |
     'themesFullscreen' | 'timeRange' | 'toggleRestart' | 'unbundledNames' | 'updateExemptNames' |
     'updateIdleStrikes' | 'updatedNames' | 'updatingName'>
@@ -72,7 +72,7 @@ export function useMarketSync(c: MarketSyncIn) {
     setReconnecting, setRecords, setRemovedCount, setRemovingName, setRestartEnabled,
     setRestartNames, setRestartNoticeDismissed, setRestartReachable, setShowTop, setStartupRepair,
     setSupervisor, setThemesFullscreen, setToggleRestart, setUpdatedNames, setUpdatingName,
-    setHostCaps, setVersion, settledHostRef, sortDir, sortField, startupRepair, statusRef, surface, t, tab,
+    setHostCaps, setVersion, setUpstreamNewer, settledHostRef, sortDir, sortField, startupRepair, statusRef, surface, t, tab,
     themeSortDir, themeSortField, themeTimeRange, themesFullscreen, timeRange, toggleRestart,
     unbundledNames, updateExemptNames, updateIdleStrikes, updatedNames, updatingName,
   } = c
@@ -574,6 +574,7 @@ const knownHostIdsRef = useRef(new Set<string>())
         // anything else keeps it: never remove an action on a guess.
         setRestartReachable(status.restartReachable !== false)
         if (typeof status.version === 'string' && status.version !== '') setVersion(status.version)
+        setUpstreamNewer(typeof status.upstreamNewer === 'string' && status.upstreamNewer !== '' ? status.upstreamNewer : null)
       })
       .catch(() => {})
     refreshInstalled()

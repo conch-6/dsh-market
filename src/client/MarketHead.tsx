@@ -55,7 +55,7 @@ type MarketHeadCtx = { props: MarketSectionProps }
     'setRestartNoticeDismissed' | 'setRestoreConfirmOpen' | 'setSidebarTipDismissed' | 'setTab' |
     'showSidebarTip' | 'sidebarTipError' | 'sidebarTipSaving' | 'staleUpdate' | 'startupRepair' |
     'supervisor' | 'surface' | 't' | 'tab' | 'themeSnap' | 'uiLocale' | 'updates' | 'updatingName' |
-    'version' | 'hostCaps' | 'restartNames' | 'updatedNames' | 'activations'>
+    'version' | 'upstreamNewer' | 'hostCaps' | 'restartNames' | 'updatedNames' | 'activations'>
   & Pick<MarketSyncCtx, 'dismissStartupRepair' | 'fixEnv'>
   & Pick<MarketInstallCtx,
     'compatibilitySummary' | 'doInstall' | 'doRollback' | 'favoriteTabCount' | 'shadowSummary'>
@@ -87,7 +87,7 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
     setRestartNoticeDismissed, setRestoreConfirmOpen, setSidebarTipDismissed, setTab, shadowSummary,
     showHostPending, showMarketWait, showSidebarTip, sidebarTipError, sidebarTipSaving, staleUpdate,
     startupRepair, supervisor, surface, t, tab, themeSnap, uiLocale, updateCheckFailed, updates,
-    updatingName, version, marketOffer, takeMarketOffer, hostCaps, restartNames, updatedNames, activations,
+    updatingName, version, upstreamNewer, marketOffer, takeMarketOffer, hostCaps, restartNames, updatedNames, activations,
   } = c
   const [reloadingSelf, setReloadingSelf] = useState<'idle' | 'working' | 'failed'>('idle')
   // Why the server said it could not switch, in its own words; '' = no reason given.
@@ -157,6 +157,11 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
           {version !== null && (
             <span className={css.marketVersionGroup}>
               <span className={css.version} title={t('versionHint')}>v{version}</span>
+              {upstreamNewer !== null && (
+                <span className={css.marketVersionNewer} title={t('upstreamNewerHint')}>
+                  {t('upstreamNewerAvailable').replace('{0}', upstreamNewer)}
+                </span>
+              )}
               {/* Only when there is something to do: a version that cannot be
                   installed yet is not shown at all (nothing to act on). */}
               {policy.selfUpdate && marketOffer !== null && (
