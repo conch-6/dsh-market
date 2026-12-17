@@ -348,8 +348,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfRemovedHint: "重启 DeepSeek Harness 后完全清理。",
 			setSelfFailed: "操作失败",
 			versionHint: "插件市场版本 — 反馈问题时请附上",
-			upstreamNewerAvailable: "上游已到 {0}",
-			upstreamNewerHint: "这是本地源码版（修改版），市场不会覆盖它。这里只是告诉你官方已发布更新版本。",
 			marketVersionWaiting: "（有新版）",
 			marketVersionUpdateNow: "有新版{0}，点击更新",
 			marketVersionAvailableAt: "{0} 于 {1} 可更新",
@@ -574,6 +572,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateNow: "立即更新",
 			updateFail: "更新失败",
 			upToDate: "已是最新",
+			updateCheckFailedTag: "无法检测更新",
 			updateHeldTag: "新版等待中",
 			updateHeldTarget: "最新版 {0} 刚发布，还要约 {1} 小时。先更新到 {2}。",
 			updateHeldTargetUnknown: "最新版 {0} 的发布时间暂不确定，还需等待。先更新到 {2}。",
@@ -1405,8 +1404,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfRemovedHint: "Restart DeepSeek Harness to finish cleaning up.",
 			setSelfFailed: "The operation failed",
 			versionHint: "Plugin market version — include it when reporting an issue",
-			upstreamNewerAvailable: "Upstream is at {0}",
-			upstreamNewerHint: "This is your local checkout (modified fork); the market will not overwrite it. This only says the official release has moved ahead.",
 			marketVersionWaiting: "(New version)",
 			marketVersionUpdateNow: "New version{0}: update",
 			marketVersionAvailableAt: "{0} available at {1}",
@@ -1630,6 +1627,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateNow: "Update now",
 			updateFail: "Update failed",
 			upToDate: "Up to date",
+			updateCheckFailedTag: "Can’t check updates",
 			updateHeldTag: "new version waiting",
 			updateHeldTarget: "Latest {0} was just released; about {1} hours to wait. Update to {2} for now.",
 			updateHeldTargetUnknown: "The release time of latest {0} is unknown, so it still needs to wait. Update to {2} for now.",
@@ -2461,8 +2459,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfRemovedHint: "DeepSeek Harness を再起動すると完全にクリーンアップされます。",
 			setSelfFailed: "操作に失敗しました",
 			versionHint: "プラグインマーケットのバージョン — 問題を報告するときに添えてください",
-			upstreamNewerAvailable: "上流は {0} になりました",
-			upstreamNewerHint: "これはローカルのソース版（改造版）です。マーケットが上書きすることはありません。公式の新しい版が出たという情報だけを示しています。",
 			marketVersionWaiting: "（新バージョン）",
 			marketVersionUpdateNow: "新バージョン{0}：更新する",
 			marketVersionAvailableAt: "{0} は {1} に更新可能",
@@ -2686,6 +2682,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			updateNow: "今すぐ更新",
 			updateFail: "更新に失敗しました",
 			upToDate: "最新です",
+			updateCheckFailedTag: "更新確認不可",
 			updateHeldTag: "新しいバージョンは保留中",
 			updateHeldTarget: "最新版 {0} は公開されたばかりで、あと約 {1} 時間待つ必要があります。まずは {2} に更新してください。",
 			updateHeldTargetUnknown: "最新版 {0} の公開時刻が不明なため、まだ待つ必要があります。まずは {2} に更新してください。",
@@ -3604,6 +3601,268 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			};
 		}
 		//#endregion
+		//#region src/search-synonyms.ts
+		const SEARCH_SYNONYM_GROUPS = [
+			{
+				terms: [
+					"通知",
+					"notify",
+					"notification",
+					"notifier",
+					"消息提醒"
+				],
+				broad: ["提醒", "reminder"]
+			},
+			{ terms: [
+				"生图",
+				"画图",
+				"绘图",
+				"作图",
+				"出图",
+				"图片生成",
+				"生成图片",
+				"生成图",
+				"文生图",
+				"image generation",
+				"image gen",
+				"imagegen",
+				"text2img",
+				"text to image"
+			] },
+			{ terms: ["视频", "video"] },
+			{ terms: [
+				"飞书",
+				"feishu",
+				"lark"
+			] },
+			{ terms: [
+				"微信",
+				"wechat",
+				"weixin"
+			] },
+			{ terms: [
+				"企业微信",
+				"企微",
+				"wecom"
+			] },
+			{ terms: ["钉钉", "dingtalk"] },
+			{ terms: [
+				"qq",
+				"qqbot",
+				"onebot",
+				"napcat"
+			] },
+			{ terms: [
+				"记忆",
+				"长期记忆",
+				"记忆库",
+				"memory",
+				"long term memory"
+			] },
+			{ terms: [
+				"主题",
+				"皮肤",
+				"配色",
+				"换肤",
+				"theme",
+				"skin",
+				"color scheme"
+			] },
+			{
+				terms: [
+					"语音",
+					"voice",
+					"speech"
+				],
+				broad: [
+					"tts",
+					"stt",
+					"朗读",
+					"语音识别",
+					"语音合成",
+					"text to speech",
+					"speech to text"
+				]
+			},
+			{ terms: [
+				"tts",
+				"text to speech",
+				"朗读",
+				"语音合成",
+				"文字转语音"
+			] },
+			{ terms: [
+				"stt",
+				"asr",
+				"speech to text",
+				"语音识别",
+				"语音转文字",
+				"听写"
+			] },
+			{ terms: [
+				"翻译",
+				"translate",
+				"translation",
+				"translator",
+				"双语",
+				"bilingual"
+			] },
+			{ terms: [
+				"搜索",
+				"检索",
+				"search",
+				"联网搜索",
+				"网页搜索",
+				"web search"
+			] },
+			{
+				terms: ["浏览器", "browser"],
+				broad: [
+					"chrome",
+					"cdp",
+					"playwright",
+					"puppeteer",
+					"网页自动化"
+				]
+			},
+			{ terms: [
+				"mcp",
+				"model context protocol",
+				"模型上下文协议"
+			] },
+			{ terms: [
+				"模型接入",
+				"接入模型",
+				"模型供应商",
+				"模型提供商",
+				"自定义模型",
+				"provider"
+			] },
+			{ terms: [
+				"api key",
+				"apikey",
+				"密钥",
+				"api 密钥"
+			] },
+			{ terms: [
+				"费用",
+				"花费",
+				"计费",
+				"账单",
+				"cost",
+				"billing"
+			] },
+			{ terms: [
+				"用量",
+				"额度",
+				"usage",
+				"quota"
+			] },
+			{
+				terms: [
+					"上下文",
+					"上下文窗口",
+					"context window",
+					"context"
+				],
+				broad: [
+					"上下文压缩",
+					"context compression",
+					"compaction"
+				]
+			},
+			{ terms: [
+				"上下文压缩",
+				"context compression",
+				"compaction"
+			] },
+			{ terms: [
+				"ppt",
+				"pptx",
+				"powerpoint",
+				"幻灯片",
+				"slides",
+				"演示文稿"
+			] },
+			{ terms: [
+				"excel",
+				"xlsx",
+				"spreadsheet"
+			] },
+			{ terms: [
+				"docx",
+				"word 文档",
+				"microsoft word"
+			] },
+			{ terms: ["剪贴板", "clipboard"] },
+			{ terms: [
+				"邮件",
+				"邮箱",
+				"email",
+				"mail"
+			] },
+			{ terms: [
+				"定时",
+				"定时任务",
+				"计划任务",
+				"cron"
+			] },
+			{ terms: [
+				"git",
+				"版本控制",
+				"version control"
+			] },
+			{
+				terms: [
+					"终端",
+					"terminal",
+					"shell",
+					"命令行",
+					"command line"
+				],
+				broad: [
+					"pty",
+					"tmux",
+					"tui"
+				]
+			},
+			{
+				terms: [
+					"桌宠",
+					"宠物",
+					"桌面宠物",
+					"看板娘",
+					"pet",
+					"mascot"
+				],
+				broad: ["live2d"]
+			},
+			{
+				terms: [
+					"手机",
+					"手机端",
+					"移动端",
+					"mobile",
+					"phone"
+				],
+				broad: [
+					"pwa",
+					"android",
+					"ios"
+				]
+			},
+			{
+				terms: [
+					"远程",
+					"远程控制",
+					"远程访问",
+					"remote",
+					"remote control"
+				],
+				broad: ["内网穿透", "tunnel"]
+			}
+		];
+		//#endregion
 		//#region src/sources.ts
 		/**
 		* Registry-source knowledge: how a curated registry entry's URL maps to an
@@ -3796,25 +4055,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}
 		}
 		//#endregion
-		//#region src/catalog-query.ts
-		/** Category ids for one entry, de-duplicated in declaration order. */
-		function pluginCategories(plugin) {
-			const values = Array.isArray(plugin.category) ? plugin.category : [plugin.category];
-			const categories = [];
-			const seen = /* @__PURE__ */ new Set();
-			for (const value of values) {
-				if (typeof value !== "string" || value === "" || seen.has(value)) continue;
-				seen.add(value);
-				categories.push(value);
-			}
-			return categories;
-		}
-		/** Keep GitHub packages in one repository distinct, independently of their display names. */
-		function hostCompatibilityKey(plugin) {
-			if (typeof plugin.npm === "string" && plugin.npm !== "") return NPM_NAME_RE.test(plugin.npm) ? plugin.npm : null;
-			return parseSourceUrl(plugin.url) === null ? null : plugin.url;
-		}
-		//#endregion
 		//#region src/client/market-data.ts
 		/** One registry entry from /dsh-market/registry. */
 		/**
@@ -3837,6 +4077,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const relative = path.replace(/^\/+/, "");
 			if (typeof document === "undefined") return `/${relative}`;
 			return new URL(relative, document.baseURI).pathname;
+		}
+		/** Category ids for one entry, de-duplicated in declaration order. */
+		function pluginCategories(plugin) {
+			const values = Array.isArray(plugin.category) ? plugin.category : [plugin.category];
+			const categories = [];
+			const seen = /* @__PURE__ */ new Set();
+			for (const value of values) {
+				if (typeof value !== "string" || value === "" || seen.has(value)) continue;
+				seen.add(value);
+				categories.push(value);
+			}
+			return categories;
 		}
 		/**
 		* Whether an entry's link is a GitHub repository page. Entries from an added
@@ -3870,6 +4122,30 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				policy: "srcErrNetwork"
 			}[error.code];
 			return t(key).replace("{0}", error.detail);
+		}
+		/**
+		* The host requirement an installed row may show, and which version it
+		* describes (#1406).
+		*
+		* The scan can only answer for a catalog entry's version — `describeEntry`
+		* sends that version as the hint — while the card's version comes from the
+		* profile. Those disagree the moment a package is installed or updated outside
+		* the market, or updated past the release the daily catalog still lists, and
+		* the row then carries a verdict about a copy the user does not have: a
+		* release that declares `>=0.3.0-0` read as incompatible because the catalog
+		* entry it replaced declared `<0.3.0-0`. The manifest on disk answers for the
+		* version that is actually there, so it wins; the scan stays the answer for a
+		* row with nothing on disk to read.
+		*/
+		function installedRowCompatibility(onDisk, name, scanKey, scan) {
+			const local = onDisk?.[name];
+			if (local !== void 0) return local;
+			return scanKey === null ? void 0 : scan[scanKey];
+		}
+		/** Keep GitHub packages in one repository distinct, independently of their display names. */
+		function hostCompatibilityKey(plugin) {
+			if (typeof plugin.npm === "string" && plugin.npm !== "") return NPM_NAME_RE.test(plugin.npm) ? plugin.npm : null;
+			return parseSourceUrl(plugin.url) === null ? null : plugin.url;
 		}
 		/**
 		* Whether a queued operation still applies — `null` when it does.
@@ -4036,6 +4312,242 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			if (/\b(tui|cli|tty|terminal)\b|终端|命令行/i.test(plugin.name)) return true;
 			const positiveDesc = (plugin.description && (plugin.description[lang] || plugin.description.en) || "").replace(/\b(?:no|without)\b[^.!?;:，。！？；\n]{0,80}\b(?:tui|cli|tty|terminal)\b/gi, "").replace(/(?:无需|无须|不需要|不用)[^。！？；\n]{0,48}(?:tui|cli|tty|terminal|终端|命令行)/gi, "");
 			return /\b(?:terminal|cli)[ -]only\b|\btui (?:app|plugin|client)\b|\bterminal (?:ui|app|plugin|client)\b|\bcommand[- ]line (?:tool|interface|app|client|plugin)\b|命令行(?:工具|插件|应用|界面|客户端)|终端(?:工具|插件|应用|界面|客户端)|只在终端|仅在终端|需要(?:一个)?终端|在终端(?:里|中)运行/i.test(positiveDesc);
+		}
+		/** Days per TimeRange (`all` has no cutoff and is handled by the caller). */
+		const TIME_RANGE_DAYS = {
+			day: 1,
+			week: 7,
+			month: 30,
+			quarter: 90,
+			year: 365
+		};
+		/** True when `added` is a date within the last `days` days (inclusive). */
+		function withinDays(added, days) {
+			if (added === void 0 || added === "") return false;
+			const time = Date.parse(added);
+			if (Number.isNaN(time)) return false;
+			const age = Date.now() - time;
+			return age >= 0 && age <= days * 864e5;
+		}
+		/**
+		* Whether a catalog entry IS the market itself. The catalog still carries
+		* it — nothing about the data changes, and the Installed tab still shows it
+		* — this is purely "a store has no reason to sell itself to someone already
+		* standing in it."
+		*/
+		function isMarketItself(plugin) {
+			return plugin.name === "dsh-market" || plugin.npm === "dshmarket";
+		}
+		/**
+		* A single pass that inserts a separator after the character on the left of
+		* every Han ↔ Latin/number boundary. Punctuation is normalized separately
+		* below. Keeping this generic lets `MCP管理`, `管理MCP`, and `OAuth2授权`
+		* behave like their space-separated forms without product-specific aliases.
+		*/
+		const searchScriptBoundary = /(?:\p{Script=Han}(?=[\p{Script=Latin}\p{N}])|[\p{Script=Latin}\p{N}](?=\p{Script=Han}))/gu;
+		/** Normalize package names, human text, and adjacent mixed-script terms alike. */
+		function searchText(value) {
+			return value.normalize("NFKC").toLowerCase().replace(searchScriptBoundary, "$& ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
+		}
+		/**
+		* Normalized catalog fields are immutable for the lifetime of one registry
+		* entry. Keep them with that entry so typing does not repeat unicode
+		* normalization across the whole catalog, while replaced catalogs remain
+		* collectible. The raw query is intentionally not cached: it is normalized
+		* once per call and would otherwise grow the cache on every keystroke.
+		*/
+		const pluginSearchTextCache = /* @__PURE__ */ new WeakMap();
+		function cachedPluginSearchText(plugin, value) {
+			let fields = pluginSearchTextCache.get(plugin);
+			if (fields === void 0) {
+				fields = /* @__PURE__ */ new Map();
+				pluginSearchTextCache.set(plugin, fields);
+			}
+			const hit = fields.get(value);
+			if (hit !== void 0) return hit;
+			const normalized = searchText(value);
+			fields.set(value, normalized);
+			return normalized;
+		}
+		/**
+		* Synonym lookup built from the curated table in search-synonyms.ts: a
+		* normalized term -> the other words that mean the same thing. Built on first
+		* use so it can reuse `searchText` above.
+		*/
+		let synonymIndex = null;
+		function synonymsOf(term) {
+			if (synonymIndex === null) {
+				const index = /* @__PURE__ */ new Map();
+				for (const group of SEARCH_SYNONYM_GROUPS) {
+					const terms = [...new Set(group.terms.map(searchText))].filter(Boolean);
+					const broad = (group.broad ?? []).map(searchText).filter(Boolean);
+					for (const term of terms) {
+						if ([...term].length < 2) continue;
+						const alts = index.get(term) ?? /* @__PURE__ */ new Set();
+						for (const other of [...terms, ...broad]) if (other !== term) alts.add(other);
+						index.set(term, alts);
+					}
+				}
+				synonymIndex = new Map([...index].map(([term, alts]) => [term, [...alts]]));
+			}
+			return synonymIndex.get(term) ?? [];
+		}
+		const hanScript = /\p{Script=Han}/u;
+		/**
+		* Latin synonyms match whole words only (plus a plural "s"), so `git` never
+		* matches "digital" and `qq` never matches inside a longer token. Han words
+		* have no word boundaries and match as substrings.
+		*/
+		function synonymMatcher(alt) {
+			if (hanScript.test(alt)) return (text) => text.includes(alt);
+			const exact = ` ${alt} `;
+			const plural = ` ${alt}s `;
+			return (text) => {
+				const padded = ` ${text} `;
+				return padded.includes(exact) || padded.includes(plural);
+			};
+		}
+		function queryUnits(query, tokens) {
+			const whole = query === "" ? [] : synonymsOf(query);
+			if (whole.length > 0) return [{
+				words: tokens,
+				alts: whole.map(synonymMatcher)
+			}];
+			return tokens.map((token) => ({
+				words: [token],
+				alts: synonymsOf(token).map(synonymMatcher)
+			}));
+		}
+		const WEIGHT_NAME = 700;
+		const WEIGHT_OWNER = 400;
+		const WEIGHT_PREFERRED_DESCRIPTION = 280;
+		const WEIGHT_OTHER_DESCRIPTION = 240;
+		const WEIGHT_CATEGORY = 180;
+		/**
+		* Relevance within one field. Exact matches beat phrase matches, which beat
+		* words scattered through the field; for a multi-word query every word must
+		* occur in the same field. A prefix match is NOT ranked above a phrase match
+		* anywhere else in the field: most catalog names start with `dsh-`, so that
+		* distinction mostly punished the naming convention and overrode the sort
+		* the user picked (#815: `computer-use-vision` with 355 downloads above
+		* `dsh-computer-use` with 3.6k, under "downloads").
+		*
+		* Within a tier, one small tie-breaker (16, so it never lifts a hit into the
+		* next tier): the query as a whole word beats the query buried in a longer
+		* word ("git" in "digital"). Counting repeated mentions was tried and
+		* dropped: it rewards keyword stuffing over popularity.
+		*/
+		function fieldRelevance(plugin, value, query, tokens, weight) {
+			if (!value) return 0;
+			const text = cachedPluginSearchText(plugin, value);
+			if (text === "" || !tokens.every((token) => text.includes(token))) return 0;
+			if (text === query) return weight + 300;
+			const padded = ` ${text} `;
+			const wholeWord = tokens.every((token) => !hanScript.test(token) && padded.includes(` ${token} `));
+			return weight + (text.includes(query) ? 200 : 150) + (wholeWord ? 16 : 0);
+		}
+		/**
+		* Score for a field that only matches through synonyms: every typed unit is
+		* present either literally or as a synonym. Always below the lowest literal
+		* score (180 + 150), so a literal hit anywhere outranks it.
+		*/
+		function synonymFieldRelevance(plugin, value, units, weight) {
+			if (!value) return 0;
+			const text = cachedPluginSearchText(plugin, value);
+			if (text === "") return 0;
+			return units.every((unit) => unit.words.every((word) => text.includes(word)) || unit.alts.some((match) => match(text))) ? Math.floor(weight / 10) : 0;
+		}
+		/**
+		* Search ranking is field-aware rather than a popularity-only filter:
+		* package identities outrank owners, descriptions, and categories. Words found only through the synonym
+		* table (通知 -> 推送) rank below every literal hit. The selected
+		* popularity/date sort remains the tie-breaker between equally relevant
+		* entries.
+		*/
+		function pluginRelevance(plugin, query, tokens, units, lang, categories) {
+			const descriptions = plugin.description ?? {};
+			const preferredLocale = descriptions[lang] ? lang : descriptions.en ? "en" : null;
+			const preferredDescription = descriptions[lang] || descriptions.en;
+			const otherDescriptions = Object.entries(descriptions).filter(([locale, value]) => locale !== preferredLocale && typeof value === "string").map(([, value]) => value);
+			const categoryIds = pluginCategories(plugin);
+			const categoryLabels = categoryIds.flatMap((category) => Object.values(categories?.[category] ?? {}));
+			const best = (scores) => Math.max(0, ...scores);
+			const kinds = [
+				best([fieldRelevance(plugin, plugin.name, query, tokens, WEIGHT_NAME), fieldRelevance(plugin, plugin.npm ?? void 0, query, tokens, WEIGHT_NAME)]),
+				fieldRelevance(plugin, plugin.owner, query, tokens, WEIGHT_OWNER),
+				best([fieldRelevance(plugin, preferredDescription, query, tokens, WEIGHT_PREFERRED_DESCRIPTION), ...otherDescriptions.map((value) => fieldRelevance(plugin, value, query, tokens, WEIGHT_OTHER_DESCRIPTION))]),
+				best([...categoryIds.map((value) => fieldRelevance(plugin, value, query, tokens, WEIGHT_CATEGORY)), ...categoryLabels.map((value) => fieldRelevance(plugin, value, query, tokens, WEIGHT_CATEGORY))])
+			];
+			const literal = Math.max(...kinds);
+			if (literal > 0) return literal;
+			if (!units.some((unit) => unit.alts.length > 0)) return 0;
+			return best([
+				synonymFieldRelevance(plugin, plugin.name, units, WEIGHT_NAME),
+				synonymFieldRelevance(plugin, plugin.npm ?? void 0, units, WEIGHT_NAME),
+				synonymFieldRelevance(plugin, plugin.owner, units, WEIGHT_OWNER),
+				synonymFieldRelevance(plugin, preferredDescription, units, WEIGHT_PREFERRED_DESCRIPTION),
+				...otherDescriptions.map((value) => synonymFieldRelevance(plugin, value, units, WEIGHT_OTHER_DESCRIPTION)),
+				...categoryIds.map((value) => synonymFieldRelevance(plugin, value, units, WEIGHT_CATEGORY)),
+				...categoryLabels.map((value) => synonymFieldRelevance(plugin, value, units, WEIGHT_CATEGORY))
+			]);
+		}
+		/** Compare two already-filtered entries using the user's selected sort. */
+		function comparePlugins(a, b, sort) {
+			const hasDownloads = (p) => typeof p.downloads === "number";
+			if (sort === "downloads-desc") {
+				if (hasDownloads(a) && hasDownloads(b)) return b.downloads - a.downloads;
+				if (hasDownloads(a)) return -1;
+				if (hasDownloads(b)) return 1;
+				return (b.stars ?? -1) - (a.stars ?? -1);
+			}
+			if (sort === "downloads-asc") {
+				if (hasDownloads(a) && hasDownloads(b)) return a.downloads - b.downloads;
+				if (hasDownloads(a)) return -1;
+				if (hasDownloads(b)) return 1;
+				return (a.stars ?? -1) - (b.stars ?? -1);
+			}
+			if (sort === "stars-desc") return (b.stars ?? -1) - (a.stars ?? -1);
+			if (sort === "stars-asc") return (a.stars ?? -1) - (b.stars ?? -1);
+			if (sort === "added-desc") return String(b.added).localeCompare(String(a.added));
+			if (sort === "added-asc") return String(a.added).localeCompare(String(b.added));
+			return 0;
+		}
+		/**
+		* The discover list: category filter, then the published-within window, then
+		* relevance-ranked search across package identity / owner / every localized
+		* description / category ids and labels. With no search, only the selected
+		* sort applies, preserving the existing discover-list behaviour.
+		* Pure — the section renders exactly this.
+		*/
+		function visiblePlugins(plugins, options) {
+			const query = searchText(options.query);
+			const tokens = query.split(" ").filter(Boolean);
+			const units = queryUnits(query, tokens);
+			return plugins.flatMap((plugin, index) => {
+				if (isMarketItself(plugin)) return [];
+				const categories = pluginCategories(plugin);
+				if (options.category !== "all" && !categories.includes(options.category)) return [];
+				if (options.source !== void 0 && options.source !== "all" && (plugin.source?.id ?? "public") !== options.source) return [];
+				if (options.sinceDays !== void 0 && !withinDays(plugin.added, options.sinceDays)) return [];
+				const compatibilityKey = options.compatibleWithHost === true ? hostCompatibilityKey(plugin) : null;
+				if (compatibilityKey !== null && options.hostCompatibility?.[compatibilityKey]?.status === "incompatible") return [];
+				const relevance = query === "" ? 0 : pluginRelevance(plugin, query, tokens, units, options.lang, options.categories);
+				return relevance === 0 && query !== "" ? [] : [{
+					plugin,
+					relevance,
+					index
+				}];
+			}).sort((a, b) => b.relevance - a.relevance || comparePlugins(a.plugin, b.plugin, options.sort) || a.index - b.index).map((row) => row.plugin);
+		}
+		/**
+		* Favorites tab listing: only bookmarked catalog entries, then the usual
+		* search/sort window. Pure — the section renders exactly this.
+		*/
+		function pluginsForFavorites(plugins, favoriteUrls, options) {
+			return visiblePlugins(plugins.filter((plugin) => favoriteUrls.has(plugin.url)), {
+				...options,
+				category: "all"
+			});
 		}
 		/** Bookmarked URLs with no matching catalog entry — delisted or URL changed. */
 		function staleFavoriteUrls(urls, plugins) {
@@ -7864,6 +8376,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		//#region src/client/discovery-scan.ts
 		const BATCH_SIZE = 64;
 		const BATCH_BYTES = 32640;
+		const UNAVAILABLE_RETRY_MS = 3e5;
 		const REQUEST_RETRY_MS = 3e4;
 		const MUTABLE_SOURCE_TTL_MS = 864e5;
 		const REVISION = /^[a-f0-9]{64}$/;
@@ -7957,6 +8470,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const keyBytes = encoder.encode(JSON.stringify(key)).byteLength;
 			return keyBytes + 1 + (hint === void 0 ? 0 : keyBytes + encoder.encode(JSON.stringify(hint)).byteLength + 2);
 		}
+		function requestBody(entries) {
+			const packages = entries.filter((entry) => !entry.key.startsWith("https://")).map((entry) => entry.key);
+			const github = entries.filter((entry) => entry.key.startsWith("https://")).map((entry) => entry.key);
+			const versions = entries.filter((entry) => entry.npmVersion !== void 0).map((entry) => [entry.key, entry.npmVersion]);
+			const revisions = entries.filter((entry) => entry.githubRevision !== void 0).map((entry) => [entry.key, entry.githubRevision]);
+			return {
+				packages,
+				...github.length > 0 ? { entries: github } : {},
+				...versions.length > 0 ? { versions: Object.fromEntries(versions) } : {},
+				...revisions.length > 0 ? { githubRevisions: Object.fromEntries(revisions) } : {}
+			};
+		}
 		function readVerdict(value) {
 			if (value == null || ![
 				"compatible",
@@ -7998,7 +8523,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			gone = false;
 			timer;
 			verdictsChanged = false;
-			compat;
 			constructor(onCatalogGenerationChange) {
 				this.onCatalogGenerationChange = onCatalogGenerationChange;
 			}
@@ -8039,36 +8563,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.catalogRefreshUsed = false;
 				this.pending = void 0;
 				this.verdictsChanged = false;
-				this.compat = void 0;
 				this.snapshot = void 0;
-			}
-			/**
-			* Ask the HOST for compat verdicts for a batch of keys. The host owns
-			* compat.json (downloaded from dsh-compat-data, cached) and returns only the
-			* requested keys — the browser no longer downloads the whole ~2.3 MB file.
-			* Keys the host omits remain unknown, exactly as before.
-			*/
-			async loadCompat(keys) {
-				this.compat ??= {
-					loadedAt: 0,
-					hostVersion: null,
-					plugins: Object.create(null)
-				};
-				const missing = keys.filter((key) => !Object.hasOwn(this.compat.plugins, key));
-				if (missing.length === 0) return;
-				const response = await fetch(api("/dsh-market/compat"), {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({ keys: missing }),
-					cache: "no-store"
-				});
-				if (!response.ok) throw new Error(`HTTP ${response.status}`);
-				const body = await response.json();
-				if (body?.verdicts === null || typeof body?.verdicts !== "object" || Array.isArray(body.verdicts)) throw new Error("Invalid compatibility data");
-				if (typeof body.hostVersion === "string") this.compat.hostVersion = body.hostVersion;
-				const verdicts = body.verdicts;
-				for (const [key, verdict] of Object.entries(verdicts)) this.compat.plugins[key] = verdict;
-				this.compat.loadedAt = Date.now();
 			}
 			setEnabled(enabled) {
 				if (this.getSnapshot().enabled === enabled) return;
@@ -8090,62 +8585,84 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}
 			async loadCatalog(reuseCompleted = false) {
 				const request = ++this.catalogRequest;
-				const completed = reuseCompleted ? this.completedCatalog : void 0;
-				this.completedCatalog = void 0;
-				const epoch = this.catalogEpoch;
-				const first = await readCatalogPage(0, void 0, (sources) => {
-					if (request === this.catalogRequest) noteSources(sources);
-				});
-				if (request !== this.catalogRequest) return "superseded";
-				if (first === "gone") {
-					this.setUnavailable();
-					return "gone";
-				}
-				if (first === "expired") throw new Error("the catalog changed while loading");
-				setOrgPolicy(first.policy);
-				const key = completedPageKey(first);
-				if (completed !== void 0 && epoch === this.catalogEpoch && completed.catalog === this.catalog && key !== null && key === completed.key && first.hostVersion === this.hostVersion) {
-					this.completedCatalog = completed;
-					this.update();
+				for (let restart = 0; restart <= 1; restart++) {
+					let download = this.catalogDownload;
+					if (download === void 0) {
+						const completed = reuseCompleted ? this.completedCatalog : void 0;
+						this.completedCatalog = void 0;
+						const epoch = this.catalogEpoch;
+						const first = await readCatalogPage(0, void 0, (sources) => {
+							if (request === this.catalogRequest) noteSources(sources);
+						});
+						if (request !== this.catalogRequest) return "superseded";
+						if (first === "gone") {
+							this.setUnavailable();
+							return "gone";
+						}
+						if (first === "expired") throw new Error("the catalog changed while loading");
+						setOrgPolicy(first.policy);
+						const key = completedPageKey(first);
+						if (completed !== void 0 && epoch === this.catalogEpoch && completed.catalog === this.catalog && key !== null && key === completed.key && first.hostVersion === this.hostVersion) {
+							this.completedCatalog = completed;
+							this.update();
+							return "loaded";
+						}
+						download = {
+							first,
+							items: [first.registry.plugins],
+							epoch
+						};
+						this.catalogDownload = download;
+					}
+					const { first, items } = download;
+					const pages = first.pages ?? 1;
+					if (pages > 1 && this.catalog === null) {
+						this.catalogPreview = first.registry;
+						this.update();
+					}
+					const missing = Array.from({ length: pages }, (_, page) => page).filter((page) => items[page] === void 0);
+					let expired = false;
+					for (let offset = 0; offset < missing.length; offset += 3) {
+						const batch = missing.slice(offset, offset + 3);
+						const results = await Promise.allSettled(batch.map((page) => readCatalogPage(page, first.snapshot)));
+						if (request !== this.catalogRequest) return "superseded";
+						for (const [index, result] of results.entries()) {
+							if (result.status === "rejected") continue;
+							if (result.value === "gone") {
+								this.setUnavailable();
+								return "gone";
+							}
+							if (result.value === "expired") {
+								expired = true;
+								continue;
+							}
+							if (result.value.pages !== pages) throw new Error("the catalog page count changed while loading");
+							items[batch[index]] = result.value.registry.plugins;
+						}
+						if (expired) break;
+						const failure = results.find((result) => result.status === "rejected");
+						if (failure?.status === "rejected") throw failure.reason;
+					}
+					if (expired) {
+						this.catalogDownload = void 0;
+						continue;
+					}
+					const host = first.hostVersion;
+					this.catalogDownload = void 0;
+					this.catalogPreview = null;
+					const catalog = {
+						...first.registry,
+						plugins: items.flatMap((items) => items ?? [])
+					};
+					this.setCatalog(catalog, typeof host === "string" || host === null ? host : void 0);
+					const key = completedPageKey(first);
+					if (key !== null && download.epoch === this.catalogEpoch && catalog.count === catalog.plugins.length) this.completedCatalog = {
+						key,
+						catalog
+					};
 					return "loaded";
 				}
-				this.catalogDownload = void 0;
-				this.catalogPreview = null;
-				const seen = /* @__PURE__ */ new Set();
-				const merged = [];
-				for (const plugin of [...first.supplement ?? [], ...first.registry.plugins]) {
-					if (seen.has(plugin.url)) continue;
-					seen.add(plugin.url);
-					merged.push(plugin);
-				}
-				const catalog = {
-					...first.registry,
-					plugins: merged
-				};
-				this.setCatalog(catalog, typeof first.hostVersion === "string" || first.hostVersion === null ? first.hostVersion : void 0);
-				if (key !== null && epoch === this.catalogEpoch) this.completedCatalog = {
-					key,
-					catalog
-				};
-				return "loaded";
-			}
-			/**
-			* Add a queried page's entries to the compatibility scan. Called by the
-			* market after each server-side catalog query so the host-requirement badge
-			* resolves for newly loaded rows instead of staying on "loading".
-			*/
-			ensureEntries(plugins) {
-				let changed = false;
-				for (const plugin of plugins) {
-					const described = describeEntry(plugin);
-					if (described === null || this.entries.has(described.key)) continue;
-					const previous = this.entries.get(described.key);
-					this.entries.set(described.key, previous?.fingerprint === described.fingerprint ? previous : described);
-					changed = true;
-				}
-				if (!changed) return;
-				this.markOversizedEntries();
-				this.update();
+				throw new Error("the catalog changed while loading");
 			}
 			setCatalog(catalog, hostVersion) {
 				if (catalog.updated !== this.catalog?.updated) this.onCatalogGenerationChange();
@@ -8338,24 +8855,41 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.request(batch);
 			}
 			async request(batch) {
+				let responseBody;
+				let requestFailed = false;
 				try {
-					await this.loadCompat(batch.entries.map((entry) => entry.key));
-				} catch {}
+					const response = await fetch(api("/dsh-market/discovery-compatibility"), {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify(requestBody(batch.entries))
+					});
+					if (response.status === 404 && batch.context === this.context) this.setUnavailable();
+					if (!response.ok) throw new Error(`HTTP ${response.status}`);
+					responseBody = await response.json();
+					if (responseBody?.plugins === null || typeof responseBody?.plugins !== "object" || Array.isArray(responseBody.plugins)) throw new Error("Invalid compatibility response");
+				} catch {
+					requestFailed = true;
+				}
 				if (this.pending === batch) this.pending = void 0;
 				if (batch.context !== this.context) {
 					this.update();
 					return;
 				}
-				const compat = this.compat;
-				if (compat.hostVersion !== null && compat.hostVersion !== this.hostVersion) {
-					this.hostVersion = compat.hostVersion;
-					this.invalidate();
+				const responseHost = responseBody?.hostVersion;
+				if ((typeof responseHost === "string" || responseHost === null) && responseHost !== this.hostVersion) {
+					if (this.hostVersion === void 0) this.hostVersion = responseHost;
+					else {
+						if (this.visibleKeys().length > 0) this.refreshCatalog();
+						requestFailed = true;
+					}
 				}
 				const now = Date.now();
+				let catalogChanged = false;
 				for (const entry of batch.entries) {
 					if (this.entries.get(entry.key) !== entry) continue;
-					const verdict = readVerdict(compat.plugins?.[entry.key]);
-					const retryAt = verdict.basis !== "unavailable" ? Infinity : now + REQUEST_RETRY_MS;
+					const verdict = readVerdict(requestFailed ? void 0 : responseBody?.plugins?.[entry.key]);
+					if (verdict.catalogChanged === true) catalogChanged = true;
+					const retryAt = verdict.basis !== "unavailable" || verdict.catalogChanged === true ? Infinity : now + (verdict.retryAfterMs ?? (requestFailed ? REQUEST_RETRY_MS : UNAVAILABLE_RETRY_MS));
 					this.results.set(entry.key, {
 						entry,
 						verdict,
@@ -8365,6 +8899,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					});
 					this.verdictsChanged = true;
 				}
+				if (catalogChanged && this.visibleKeys().some((key) => this.results.get(key)?.verdict.catalogChanged === true)) this.refreshCatalog();
 				this.update();
 			}
 			refreshCatalog() {
@@ -10200,6 +10735,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		let cachedInstalled = null;
 		let cachedLocalDescriptions = {};
+		/**
+		* What each installed package's own manifest declares about this host (#1406).
+		* On disk it is the only answer that describes the version the card shows, so
+		* it is cached with the installed list it belongs to — a remount that starts
+		* from an empty map would flash every chip back to "reading".
+		*/
+		let cachedInstalledCompatibility = {};
 		let cachedRepoIdentities = null;
 		let cachedRepoHints = null;
 		const emptyUpdateCheck = {
@@ -10375,6 +10917,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const setLocalDescriptions = (0, react.useCallback)(cacheState((value) => {
 				cachedLocalDescriptions = value;
 			}, setLocalDescriptionsState), []);
+			const [installedCompatibility, setInstalledCompatibilityState] = (0, react.useState)(() => cachedInstalledCompatibility);
+			const setInstalledCompatibility = (0, react.useCallback)(cacheState((value) => {
+				cachedInstalledCompatibility = value;
+			}, setInstalledCompatibilityState), []);
 			const [repoIdentities, setRepoIdentitiesState] = (0, react.useState)(cachedRepoIdentities ?? {});
 			const setRepoIdentities = (0, react.useCallback)((value) => {
 				cachedRepoIdentities = value;
@@ -11167,7 +11713,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			/** The profile this page is running in, for the manual command's own
 			* `--profile` token (#872). The catalog's is always `web`. */
 			const [profileName, setProfileName] = (0, react.useState)(null);
-			const compatibilityDemandOwner = (0, react.useRef)({});
 			const [catsOpen, setCatsOpen] = (0, react.useState)(false);
 			/** Themes tab: independent from Discover's sort/time state above — a
 			* search or sort choice in one tab has no business resetting the other. */
@@ -11297,6 +11842,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						installedCheckCommitted = request;
 					}
 					setInstalledState(installed);
+					if (body.installedCompatibility !== null && typeof body.installedCompatibility === "object" && !Array.isArray(body.installedCompatibility)) setInstalledCompatibility(body.installedCompatibility);
 					if (notification !== void 0) {
 						cachedInstalledReady = true;
 						setInstalledReady(true);
@@ -11451,7 +11997,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				collapsedGroups,
 				commentsFor,
 				compatibility,
-				compatibilityDemandOwner,
 				compatibilityNotice,
 				compatibleWithHost,
 				configNamespaceIssues,
@@ -11521,6 +12066,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				installTimes,
 				installed,
 				installedBundles,
+				installedCompatibility,
 				installedFiles,
 				installedMenuName,
 				installedReadGen,
@@ -13045,6 +13591,24 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				"plugins": [],
 				"pluginUrl": "https://dsh-market.hualong-ai.com/",
 				"logo": "data:image/png;base64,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"
+			},
+			{
+				"id": "subrouter",
+				"name": {
+					"zh": "SubRouter",
+					"en": "SubRouter",
+					"ja": "SubRouter"
+				},
+				"scope": {
+					"zh": "一个密钥一键接入，按量付费",
+					"en": "One key, one click. Pay as you go.",
+					"ja": "1つのキーでワンクリック接続、従量課金"
+				},
+				"url": "https://subrouter.ai/register?aff=DXAy&lang=zh",
+				"until": null,
+				"plugins": [],
+				"pluginUrl": "https://subrouter.ai/register?aff=DXAy&lang=zh",
+				"logo": "data:image/png;base64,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"
 			}
 		];
 		//#endregion
@@ -13437,165 +14001,48 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		/**
 		* Market lists and install: the derived Discover/Favorites/Themes lists with pagination, file download and the install flow.
 		*/
+		function useCompatibilityDemand(data, keys) {
+			const compatibilityDemandOwner = (0, react.useRef)({});
+			const compatibilityKeys = keys.join("\0");
+			(0, react.useEffect)(() => {
+				discoveryScan.setDemand(compatibilityDemandOwner.current, data, compatibilityKeys === "" ? [] : compatibilityKeys.split("\0"));
+			}, [data, compatibilityKeys]);
+			(0, react.useEffect)(() => {
+				const owner = compatibilityDemandOwner.current;
+				return () => {
+					discoveryScan.removeDemand(owner);
+				};
+			}, []);
+		}
 		/** derived lists and pagination, download and install. */
 		function useMarketInstall(c) {
-			const { blockedNameSet, blockedNames, cat, catalogPreview, source, compatibilityDemandOwner, compatibleWithHost, data, favSortDir, favSortField, favTimeRange, favoriteUrlSet, favoriteUrls, hostCompatibility, installed, lang, marketGone, nextRecordId, q, qFavorites, qThemes, refreshInstalled, rememberDrainMarker, repoHints, repoIdentities, scrollToTop, setActivationWarnings, setActivations, setBuildsSkipped, setBusyUrl, setCompatibilityNotice, setConfirming, setDoneUrls, setHostIncompatible, setHotNames, setHotUrls, setInstallError, setMigrationConfirm, setOperationsOpen, setRecords, setReplacing, setRollingBack, sortDir, sortField, statusRef, surface, t, tab, themeSortDir, themeSortField, themeTimeRange, timeRange } = c;
-			const emptyQuery = {
-				plugins: [],
-				total: 0
-			};
-			const [discoverQuery, setDiscoverQuery] = (0, react.useState)(emptyQuery);
-			const [themeQuery, setThemeQuery] = (0, react.useState)(emptyQuery);
-			const [favoriteQuery, setFavoriteQuery] = (0, react.useState)(emptyQuery);
-			const [recentResult, setRecentResult] = (0, react.useState)([]);
-			const serverQuery = (0, react.useCallback)((params, signal) => {
-				const search = new URLSearchParams();
-				for (const [key, value] of Object.entries(params)) search.set(key, String(value));
-				return fetch(api("/dsh-market/catalog-query") + "?" + search.toString(), { signal }).then((res) => {
-					if (!res.ok) throw new Error(`HTTP ${res.status}`);
-					return res.json();
+			const { blockedNameSet, blockedNames, cat, catalogPreview, source, compatibleWithHost, data, favSortDir, favSortField, favTimeRange, favoriteUrlSet, favoriteUrls, hostCompatibility, installed, lang, marketGone, nextRecordId, q, qFavorites, qThemes, refreshInstalled, rememberDrainMarker, repoHints, repoIdentities, scrollToTop, setActivationWarnings, setActivations, setBuildsSkipped, setBusyUrl, setCompatibilityNotice, setConfirming, setDoneUrls, setHostIncompatible, setHotNames, setHotUrls, setInstallError, setMigrationConfirm, setOperationsOpen, setRecords, setReplacing, setRollingBack, sortDir, sortField, statusRef, surface, t, tab, themeSortDir, themeSortField, themeTimeRange, timeRange } = c;
+			const discoverCatalog = data ?? catalogPreview;
+			const pluginsAll = (0, react.useMemo)(() => {
+				if (discoverCatalog === null) return [];
+				const query = {
+					category: cat,
+					source,
+					query: q,
+					lang,
+					categories: discoverCatalog.categories,
+					sort: `${sortField}-${sortDir}`,
+					sinceDays: timeRange === "all" ? void 0 : TIME_RANGE_DAYS[timeRange]
+				};
+				return visiblePlugins(discoverCatalog.plugins, {
+					...query,
+					compatibleWithHost: false
 				});
-			}, []);
-			const discoverResetDeps = [
+			}, [
+				discoverCatalog,
 				q,
 				cat,
 				source,
+				lang,
 				sortField,
 				sortDir,
 				timeRange
-			];
-			const themeResetDeps = [
-				qThemes,
-				themeSortField,
-				themeSortDir,
-				themeTimeRange
-			];
-			const favResetDeps = [
-				qFavorites,
-				favSortField,
-				favSortDir,
-				favTimeRange
-			];
-			const { currentPage, totalPages, pageSize, goToPage, changePageSize } = usePagination(discoverQuery.total, discoverResetDeps, scrollToTop);
-			const discoverMore = useShownCount(discoverQuery.total, discoverResetDeps, 24);
-			const themePagination = usePagination(themeQuery.total, themeResetDeps, scrollToTop);
-			const themeMore = useShownCount(themeQuery.total, themeResetDeps, 24);
-			const favoritePagination = usePagination(favoriteQuery.total, favResetDeps, scrollToTop);
-			const favoriteMore = useShownCount(favoriteQuery.total, favResetDeps, 24);
-			const discoverPage = surface === "plugins" ? 0 : currentPage - 1;
-			const discoverSize = surface === "plugins" ? Math.max(24, discoverMore.shown) : pageSize;
-			(0, react.useEffect)(() => {
-				if (data === null) return;
-				const ctl = new AbortController();
-				serverQuery({
-					view: "discover",
-					q,
-					lang,
-					category: cat,
-					source,
-					sort: `${sortField}-${sortDir}`,
-					since: timeRange,
-					page: discoverPage,
-					pageSize: discoverSize
-				}, ctl.signal).then((res) => {
-					discoveryScan.ensureEntries(res.plugins);
-					setDiscoverQuery(res);
-				}).catch(() => {});
-				return () => ctl.abort();
-			}, [
-				data,
-				q,
-				cat,
-				source,
-				lang,
-				sortField,
-				sortDir,
-				timeRange,
-				discoverPage,
-				discoverSize,
-				serverQuery
 			]);
-			const themePage = surface === "plugins" ? 0 : themePagination.currentPage - 1;
-			const themeSize = surface === "plugins" ? Math.max(24, themeMore.shown) : themePagination.pageSize;
-			(0, react.useEffect)(() => {
-				if (data === null) return;
-				const ctl = new AbortController();
-				serverQuery({
-					view: "theme",
-					q: qThemes,
-					lang,
-					sort: `${themeSortField}-${themeSortDir}`,
-					since: themeTimeRange,
-					page: themePage,
-					pageSize: themeSize
-				}, ctl.signal).then((res) => {
-					discoveryScan.ensureEntries(res.plugins);
-					setThemeQuery(res);
-				}).catch(() => {});
-				return () => ctl.abort();
-			}, [
-				data,
-				qThemes,
-				lang,
-				themeSortField,
-				themeSortDir,
-				themeTimeRange,
-				themePage,
-				themeSize,
-				serverQuery
-			]);
-			const favPage = surface === "plugins" ? 0 : favoritePagination.currentPage - 1;
-			const favSize = surface === "plugins" ? Math.max(24, favoriteMore.shown) : favoritePagination.pageSize;
-			(0, react.useEffect)(() => {
-				if (data === null) return;
-				const ctl = new AbortController();
-				serverQuery({
-					view: "favorites",
-					q: qFavorites,
-					lang,
-					sort: `${favSortField}-${favSortDir}`,
-					since: favTimeRange,
-					urls: [...favoriteUrlSet].join("\0"),
-					page: favPage,
-					pageSize: Math.min(96, favSize)
-				}, ctl.signal).then((res) => {
-					discoveryScan.ensureEntries(res.plugins);
-					setFavoriteQuery(res);
-				}).catch(() => {});
-				return () => ctl.abort();
-			}, [
-				data,
-				qFavorites,
-				lang,
-				favSortField,
-				favSortDir,
-				favTimeRange,
-				favoriteUrlSet,
-				favPage,
-				favSize,
-				serverQuery
-			]);
-			(0, react.useEffect)(() => {
-				if (data === null) return;
-				const ctl = new AbortController();
-				serverQuery({
-					view: "recent",
-					lang,
-					sort: "downloads-desc",
-					since: "all",
-					page: 0,
-					pageSize: 96
-				}, ctl.signal).then((res) => {
-					discoveryScan.ensureEntries(res.plugins);
-					setRecentResult(res.plugins);
-				}).catch(() => {});
-				return () => ctl.abort();
-			}, [
-				data,
-				lang,
-				serverQuery
-			]);
-			const pluginsAll = (data ?? catalogPreview) === null ? [] : discoverQuery.plugins;
 			const pluginBlocked = (plugin) => blockedNameSet.size > 0 && blockAliases(plugin, matchInstalledName(plugin, installed, repoIdentities, data?.plugins, repoHints)).some((name) => blockedNameSet.has(name));
 			const installedBlocked = (0, react.useMemo)(() => {
 				const compute = (name) => {
@@ -13631,7 +14078,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				repoHints
 			]);
 			const policy = useOrgPolicy();
-			const recentlyAdded = (0, react.useMemo)(() => data === null || tab !== "discover" || q.trim() !== "" || cat !== "all" || source !== "all" || timeRange !== "all" || sortField !== "downloads" || sortDir !== "desc" ? [] : withSponsoredFirst(data.plugins, recentResult.filter((plugin) => !pluginBlocked(plugin)), (plugin) => !pluginBlocked(plugin)), [
+			const recentlyAdded = (0, react.useMemo)(() => data === null || tab !== "discover" || q.trim() !== "" || cat !== "all" || source !== "all" || timeRange !== "all" || sortField !== "downloads" || sortDir !== "desc" ? [] : withSponsoredFirst(data.plugins, visiblePlugins(data.plugins, {
+				category: "all",
+				query: "",
+				lang,
+				sort: "downloads-desc",
+				sinceDays: 7
+			}).filter((plugin) => !pluginBlocked(plugin)), (plugin) => !pluginBlocked(plugin)), [
 				data,
 				tab,
 				q,
@@ -13645,8 +14098,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				installed,
 				repoIdentities,
 				repoHints,
-				policy.sponsors,
-				recentResult
+				policy.sponsors
 			]);
 			const [recentCollapsed, setRecentCollapsed] = (0, react.useState)(() => readRecentFlag(RECENT_COLLAPSED_KEY));
 			const [recentHidden, setRecentHidden] = (0, react.useState)(() => readRecentFlag(RECENT_HIDDEN_KEY));
@@ -13665,7 +14117,17 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				setRecentCollapsed(false);
 				writeRecentFlag(RECENT_COLLAPSED_KEY, false);
 			}, []);
-			const basePage = pluginsUnblocked;
+			const discoverResetDeps = [
+				q,
+				cat,
+				source,
+				sortField,
+				sortDir,
+				timeRange
+			];
+			const { currentPage, totalPages, pageSize, goToPage, changePageSize } = usePagination(pluginsUnblocked.length, discoverResetDeps, scrollToTop);
+			const discoverMore = useShownCount(pluginsUnblocked.length, discoverResetDeps, 24);
+			const basePage = surface === "plugins" ? pluginsUnblocked.slice(0, discoverMore.shown) : pluginsUnblocked.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 			const baseRecent = recentlyAdded.slice(0, 8);
 			const hostVerdict = (plugin) => {
 				const key = hostCompatibilityKey(plugin);
@@ -13676,12 +14138,21 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const recentPlugins = baseRecent.filter(compatible);
 			const hasRecent = recentPlugins.length > 0;
 			const discoverCandidates = [.../* @__PURE__ */ new Set([...basePage, ...!recentHidden && !recentCollapsed ? baseRecent : []])];
-			const pageHostPackages = [...new Set(discoverCandidates.map(hostCompatibilityKey).filter((key) => key !== null))];
-			const pageVerdicts = discoverCandidates.map(hostVerdict);
-			const loadedHostPackages = pageHostPackages.filter((key) => hostCompatibility[key] !== void 0).length;
-			const hostHiddenCount = pageVerdicts.filter((verdict) => verdict?.status === "incompatible").length;
-			const hostUnavailableCount = pageVerdicts.filter((verdict) => verdict?.basis === "unavailable").length;
-			const themePluginsAll = data === null ? [] : themeQuery.plugins;
+			const themePluginsAll = (0, react.useMemo)(() => data === null ? [] : visiblePlugins(data.plugins, {
+				category: "theme",
+				query: qThemes,
+				lang,
+				categories: data.categories,
+				sort: `${themeSortField}-${themeSortDir}`,
+				sinceDays: themeTimeRange === "all" ? void 0 : TIME_RANGE_DAYS[themeTimeRange]
+			}), [
+				data,
+				qThemes,
+				lang,
+				themeSortField,
+				themeSortDir,
+				themeTimeRange
+			]);
 			const themePlugins = (0, react.useMemo)(() => themePluginsAll.filter((plugin) => !pluginBlocked(plugin)), [
 				themePluginsAll,
 				blockedNameSet,
@@ -13708,16 +14179,48 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				data,
 				repoHints
 			]);
-			const themePagePlugins = themePlugins;
-			const favoriteListed = data === null ? [] : favoriteQuery.plugins;
+			const themePagination = usePagination(themePlugins.length, [
+				qThemes,
+				themeSortField,
+				themeSortDir,
+				themeTimeRange
+			], scrollToTop);
+			const themeMore = useShownCount(themePlugins.length, [
+				qThemes,
+				themeSortField,
+				themeSortDir,
+				themeTimeRange
+			], 24);
+			const themePagePlugins = surface === "plugins" ? themePlugins.slice(0, themeMore.shown) : themePlugins.slice((themePagination.currentPage - 1) * themePagination.pageSize, themePagination.currentPage * themePagination.pageSize);
+			const favoriteListed = (0, react.useMemo)(() => data === null ? [] : pluginsForFavorites(data.plugins, favoriteUrlSet, {
+				query: qFavorites,
+				lang,
+				categories: data.categories,
+				sort: `${favSortField}-${favSortDir}`,
+				sinceDays: favTimeRange === "all" ? void 0 : TIME_RANGE_DAYS[favTimeRange]
+			}), [
+				data,
+				qFavorites,
+				lang,
+				favoriteUrlSet,
+				favSortField,
+				favSortDir,
+				favTimeRange
+			]);
 			const favoritePlugins = (0, react.useMemo)(() => favoriteListed.filter((p) => !pluginCategories(p).includes("theme")), [favoriteListed]);
 			const favoriteThemes = (0, react.useMemo)(() => favoriteListed.filter((p) => pluginCategories(p).includes("theme")), [favoriteListed]);
-			const favoritePluginPagination = favoritePagination;
-			const favoriteThemePagination = favoritePagination;
-			const favoritePluginMore = favoriteMore;
-			const favoriteThemeMore = favoriteMore;
-			const favoritePagePlugins = favoritePlugins;
-			const favoritePageThemes = favoriteThemes;
+			const favResetDeps = [
+				qFavorites,
+				favSortField,
+				favSortDir,
+				favTimeRange
+			];
+			const favoritePluginPagination = usePagination(favoritePlugins.length, favResetDeps, scrollToTop);
+			const favoriteThemePagination = usePagination(favoriteThemes.length, favResetDeps, scrollToTop);
+			const favoritePluginMore = useShownCount(favoritePlugins.length, favResetDeps, 24);
+			const favoriteThemeMore = useShownCount(favoriteThemes.length, favResetDeps, 24);
+			const favoritePagePlugins = surface === "plugins" ? favoritePlugins.slice(0, favoritePluginMore.shown) : favoritePlugins.slice((favoritePluginPagination.currentPage - 1) * favoritePluginPagination.pageSize, favoritePluginPagination.currentPage * favoritePluginPagination.pageSize);
+			const favoritePageThemes = surface === "plugins" ? favoriteThemes.slice(0, favoriteThemeMore.shown) : favoriteThemes.slice((favoriteThemePagination.currentPage - 1) * favoriteThemePagination.pageSize, favoriteThemePagination.currentPage * favoriteThemePagination.pageSize);
 			const installedHostPackages = (0, react.useMemo)(() => [...new Set(Object.entries(installed).flatMap(([name, spec]) => {
 				const entry = data === null ? void 0 : catalogEntryForInstalled(data.plugins, name, String(spec), repoIdentities[name], repoHints[name]);
 				if (entry === void 0) return [];
@@ -13729,16 +14232,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				repoIdentities,
 				repoHints
 			]);
-			const compatibilityKeys = (marketGone ? [] : tab === "discover" ? pageHostPackages : tab === "favorites" ? favoritePagePlugins.map(hostCompatibilityKey).filter((key) => key !== null) : tab === "installed" ? installedHostPackages : []).join("\0");
-			(0, react.useEffect)(() => {
-				discoveryScan.setDemand(compatibilityDemandOwner.current, data, compatibilityKeys === "" ? [] : compatibilityKeys.split("\0"));
-			}, [data, compatibilityKeys]);
-			(0, react.useEffect)(() => {
-				const owner = compatibilityDemandOwner.current;
-				return () => {
-					discoveryScan.removeDemand(owner);
-				};
-			}, []);
+			useCompatibilityDemand(data, marketGone ? [] : tab === "favorites" ? favoritePagePlugins.map(hostCompatibilityKey).filter((key) => key !== null) : tab === "installed" ? installedHostPackages : []);
 			const favoriteStale = (0, react.useMemo)(() => data === null ? [] : staleFavoriteUrls(favoriteUrls, data.plugins), [data, favoriteUrls]);
 			const favoritesAllStale = favoriteUrls.length > 0 && favoriteStale.length === favoriteUrls.length && qFavorites.trim() === "";
 			/** Tab badge counts catalog-visible bookmarks once the registry is loaded. */
@@ -13856,7 +14350,13 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						return;
 					}
 					if (body.cancelled === true) {
-						setRecords((list) => drop(list, recordId));
+						if (lostRows.length > 0) {
+							setRecords((list) => patch(list, recordId, {
+								state: "warned",
+								reason: t("installBundleRowsLostNote").replace("{0}", lostRows.join(", "))
+							}));
+							setOperationsOpen(true);
+						} else setRecords((list) => drop(list, recordId));
 						refreshInstalled();
 						if (body.partial === true) setInstallError(t("partialNote"));
 						return;
@@ -14061,11 +14561,10 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				goToPage,
 				hasRecent,
 				hideRecent,
-				hostHiddenCount,
-				hostUnavailableCount,
+				compatible,
+				discoverCandidates,
+				hostVerdict,
 				installedBlocked,
-				loadedHostPackages,
-				pageHostPackages,
 				pagePlugins,
 				pageSize,
 				pluginsAll,
@@ -14588,8 +15087,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						setOperationsOpen(true);
 						return;
 					}
+					const lostRows = Array.isArray(body.droppedBundles) ? body.droppedBundles.map((row) => String(row)).filter((row) => row !== "") : [];
 					if (body.cancelled === true) {
-						setRecords((list) => drop(list, updateRecordId));
+						if (lostRows.length > 0) {
+							setRecords((list) => patch(list, updateRecordId, {
+								state: "warned",
+								reason: t("bundleRowsLostNote").replace("{0}", lostRows.join(", "))
+							}));
+							setOperationsOpen(true);
+						} else setRecords((list) => drop(list, updateRecordId));
 						refreshInstalled();
 						if (body.partial === true) setInstallError(t("partialNote"));
 						return;
@@ -14628,7 +15134,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					}
 					if (status === 200 && body.ok) {
 						const unverified = body.versionUnverified !== null && typeof body.versionUnverified === "object" ? body.versionUnverified : null;
-						const lostRows = Array.isArray(body.droppedBundles) ? body.droppedBundles.map((row) => String(row)).filter((row) => row !== "") : [];
 						const successNotes = [lostRows.length > 0 ? t("bundleRowsLostNote").replace("{0}", lostRows.join(", ")) : null, unverified === null ? null : typeof unverified.installed === "string" && unverified.installed !== "" ? t("versionUnverifiedNote").replace("{0}", unverified.installed) : t("versionUnverifiedNoteUnknown")].filter((note) => note !== null);
 						setRecords((list) => patch(list, updateRecordId, successNotes.length === 0 ? { state: "done" } : {
 							state: "warned",
@@ -15317,7 +15822,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						else clearPendingRefresh(name);
 						refreshInstalled();
 					} else {
-						if (lostRows.length > 0 && body.reconciled === true) {
+						if (lostRows.length > 0 && (body.reconciled === true || body.cancelled === true)) {
 							setRecords((list) => patch(list, uninstallRecordId, {
 								state: "warned",
 								reason: t("uninstallBundleRowsLostNote").replace("{0}", lostRows.join(", "))
@@ -19459,7 +19964,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		}
 		//#endregion
 		//#region src/client/client-version.ts
-		const CLIENT_VERSION = "1.88.1";
+		const CLIENT_VERSION = "1.88.3";
 		/** Numeric x.y.z comparison; prerelease tags are ignored. null if either is not a version. */
 		function compareMarketVersions(a, b) {
 			const parse = (v) => {
@@ -19554,6 +20059,19 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* confirmation here would be asking the user to judge something they cannot
 		* see — the two patches side by side.
 		*/
+		const DISMISS_STORAGE_KEY = "dshm-host-recovery-dismissed";
+		function dismissTokenOf(view) {
+			const newest = view.backups[0];
+			if (newest === void 0) return null;
+			return `${newest.name}:${view.currentMtimeMs}`;
+		}
+		function readDismissedToken() {
+			try {
+				return localStorage.getItem(DISMISS_STORAGE_KEY);
+			} catch {
+				return null;
+			}
+		}
 		function hostRecoveryOf(value) {
 			if (value === null || typeof value !== "object") return null;
 			const view = value;
@@ -19573,6 +20091,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			return {
 				patchName: typeof view.patchName === "string" ? view.patchName : "cordis.patch.yml",
 				currentBytes: typeof view.currentBytes === "number" ? view.currentBytes : 0,
+				currentMtimeMs: typeof view.currentMtimeMs === "number" ? view.currentMtimeMs : 0,
 				backups,
 				lostRowIds: view.lostRowIds.filter((id) => typeof id === "string"),
 				offerRestore: view.offerRestore
@@ -19590,20 +20109,18 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const [busy, setBusy] = (0, react.useState)(false);
 			const [done, setDone] = (0, react.useState)(null);
 			const [error, setError] = (0, react.useState)(null);
-			const [dismissed, setDismissed] = (0, react.useState)(false);
-			(0, react.useEffect)(() => {
-				try {
-					setDismissed(sessionStorage.getItem("dshm-host-recovery-dismissed") === String(bootId ?? ""));
-				} catch {}
-			}, [bootId]);
+			const [dismissedToken, setDismissedToken] = (0, react.useState)(readDismissedToken);
+			const token = view === null ? null : dismissTokenOf(view);
 			const dismiss = (0, react.useCallback)(() => {
-				setDismissed(true);
+				if (token === null) return;
+				setDismissedToken(token);
 				try {
-					sessionStorage.setItem("dshm-host-recovery-dismissed", String(bootId ?? ""));
+					localStorage.setItem(DISMISS_STORAGE_KEY, token);
 				} catch {}
-			}, [bootId]);
+			}, [token]);
 			(0, react.useEffect)(() => {
 				let live = true;
+				setDismissedToken(readDismissedToken());
 				fetch(api("/dsh-market/host-recovery"), { cache: "no-store" }).then((res) => res.json()).then((body) => {
 					if (live) setView(hostRecoveryOf(body));
 				}).catch(() => {});
@@ -19628,7 +20145,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					else setError(body?.error ?? "");
 				}).catch(() => setError("network")).finally(() => setBusy(false));
 			}, [busy, view]);
-			if (dismissed) return null;
 			if (done !== null) return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 				className: Market_module_css_default.banner,
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
@@ -19642,6 +20158,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				})]
 			});
 			if (view === null || !view.offerRestore) return null;
+			if (token !== null && dismissedToken === token) return null;
 			const newest = view.backups[0];
 			const when = newest?.stamp != null ? new Date(newest.stamp).toLocaleString() : "";
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -20262,7 +20779,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 								/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
 									className: Market_module_css_default.grow,
 									children: [
-										t("staleBanner").replace("{0}", "1.88.1").replace("{1}", version ?? ""),
+										t("staleBanner").replace("{0}", "1.88.3").replace("{1}", version ?? ""),
 										" ",
 										hostCaps.selfReload || restartEnabled && restartReachable && debuggerLatch === null ? null : t(hostCaps.desktop ? "staleDesktopHint" : "staleManualHint"),
 										reloadingSelf === "failed" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [" ", reloadError !== "" ? reloadError : t(hostCaps.desktop ? "staleDesktopHint" : "staleManualHint")] })
@@ -20640,6 +21157,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						},
 						onKeyDown: (event) => {
 							if (event.key === "Enter" && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+								if (aiOn && event.repeat) return;
 								if (aiOn) ai.submit(event.currentTarget.value);
 								else commit(event.currentTarget.value);
 							}
@@ -21261,7 +21779,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}, []);
 			const submit = (0, react.useCallback)((raw) => {
 				const query = raw.trim();
-				if (query === "") return;
+				if (query === "" || state.phase === "running" && state.query === query) return;
 				const mine = ++seq.current;
 				setState({
 					phase: "running",
@@ -21292,7 +21810,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						message: error instanceof Error ? error.message : String(error)
 					});
 				});
-			}, []);
+			}, [state]);
 			const toggle = (0, react.useCallback)(() => {
 				setOn((prev) => {
 					const next = !prev;
@@ -22233,12 +22751,12 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			});
 		}
 		function DiscoverTab({ c }) {
-			const { basePage, bodyRef, cat, catalogPreview, categories, catsExpanded, catsStuck, catsWrapRef, changePageSize, compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent, hideRecent, hostHiddenCount, hostUnavailableCount, hostVersion, lang, loadCatalog, loadError, loadedHostPackages, pageHostPackages, pagePlugins, pageSize, pluginCard, pluginsAll, pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile, resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ, setSortDir, setSortField, setStuckExpanded, setTimeRange, showRecent, sortDir, sortField, surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats } = c;
+			const { basePage, bodyRef, cat, catalogPreview, categories, catsExpanded, catsStuck, catsWrapRef, changePageSize, compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent, hideRecent, hostCompatibility, hostVerdict, hostVersion, lang, loadCatalog, loadError, pagePlugins, pageSize, pluginCard, pluginsAll, pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile, resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ, setSortDir, setSortField, setStuckExpanded, setTimeRange, showRecent, sortDir, sortField, surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats } = c;
 			const data = catalog ?? catalogPreview;
 			const recentRowRef = (0, react.useRef)(null);
 			const failedSources = useFailedSources();
 			const aiSearch = useAiSearch(t);
-			const aiPlugins = (0, react.useMemo)(() => {
+			const aiMatches = (0, react.useMemo)(() => {
 				if (aiSearch.picks === null || catalog === null) return null;
 				const byUrl = new Map(catalog.plugins.map((plugin) => [plugin.url, plugin]));
 				return aiSearch.picks.flatMap((pick) => {
@@ -22246,6 +22764,15 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					return plugin === void 0 ? [] : [plugin];
 				});
 			}, [aiSearch.picks, catalog]);
+			const aiPlugins = aiMatches?.filter((plugin) => !c.blockedPlugins.includes(plugin)) ?? null;
+			const discoverCandidates = aiPlugins ?? c.discoverCandidates;
+			const pageHostPackages = [...new Set(discoverCandidates.map(hostCompatibilityKey).filter((key) => key !== null))];
+			const pageVerdicts = discoverCandidates.map(hostVerdict);
+			const loadedHostPackages = pageHostPackages.filter((key) => hostCompatibility[key] !== void 0).length;
+			const hostHiddenCount = pageVerdicts.filter((verdict) => verdict?.status === "incompatible").length;
+			const hostUnavailableCount = pageVerdicts.filter((verdict) => verdict?.basis === "unavailable").length;
+			useCompatibilityDemand(catalog, pageHostPackages);
+			const visiblePicks = aiPlugins?.filter(c.compatible) ?? null;
 			return data === null || loadError !== null && catalogPreview === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CatalogStatus, { c }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				catalogPreview !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: Market_module_css_default.updateCheckNotice,
@@ -22400,11 +22927,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 						render: (plugin) => pluginCard(plugin)
 					})
 				}),
-				aiPlugins !== null ? aiPlugins.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EmptyResults, {
-					message: "aiSearchEmpty",
+				visiblePicks !== null ? visiblePicks.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EmptyResults, {
+					message: aiPlugins?.length ? "hostFilterEmpty" : aiMatches?.length ? "blockedFilteredEmpty" : "aiSearchEmpty",
 					t
 				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Masonry, {
-					items: aiPlugins,
+					items: visiblePicks,
 					render: (plugin) => pluginCard(plugin)
 				}) : pagePlugins.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EmptyResults, {
 					message: basePage.length > 0 ? "hostFilterEmpty" : pluginsAll.length > 0 ? "blockedFilteredEmpty" : "empty",
@@ -22640,7 +23167,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* The Installed tab: list and groups views, update/notes rows, install-task rows and per-plugin menus.
 		*/
 		function InstalledTab({ c }) {
-			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
+			const { activations, askRestore, askSourceMigration, assignFor, authoredDescription, batchActions, bootId, busyUrl, cancelCreateGroup, cancelling, canOrganizeByCategory, catalogInstalled, collapsedGroups, creatingGroup, data, deletingGroup, dependencyOnlyNames, doAssign, doCancel, doCreateGroup, doDeleteGroup, doGroupToggle, doOrganizeByCategory, doRemoveMember, doToggle, doUpdate, effectiveDisabledSet, groupMenuFor, groupOrder, groupQuery, groups, hostBusyNames, hostCompatibility, hostVersion, ignoredUpdateSet, installTimes, installedBlurb, installedCompatibility, installedFiles, installedSearchReset, installedSort, installedThemeNames, installedView, lang, matchesInstalledQuery, newGroupName, noteDraft, notes, notingName, onOffSwitch, openAddPanel, openNotes, openThemePanel, orderedInstalledEntries, organizingByCategory, pendingBackup, progressPct, progressText, qInstalled, removingName, renderInstalledBlockMenu, repoHints, repoIdentities, saveNote, setAddPanel, setAssignFor, setCat, setCollapsedGroups, setConfirming, setCreatingGroup, setDeletingGroup, setGroupMenuFor, setInstalledSort, setInstalledView, setNewGroupName, setNoteDraft, setNotingName, setQ, setQInstalled, setRenamingGroup, setRenamingValue, setShowTheirs, setTab, setWhyOpen, showTheirs, t, toggleCollapsedGroup, toggleUpdateExempt, togglingName, ungroupedNames, unignoreUpdateNotice, updateCheck, updateExemptSet, updatedNames, updates, updatingName, visibleGroupIds, visibleUngrouped, whyOpen } = c;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					className: Market_module_css_default.installedTopRow,
@@ -23069,10 +23596,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							installedOn === null ? "" : `${t("installedAtLabel")} ${installedOn}`
 						].filter(Boolean);
 						const compatibilityKey = entry !== void 0 ? hostCompatibilityKey(entry) : null;
-						const compatibility = compatibilityKey === null ? void 0 : hostCompatibility[compatibilityKey];
-						const hostChip = hostRequirementChip(compatibility, compatibilityKey, t);
+						const onDiskCompatibility = installedCompatibility[name];
+						const compatibility = installedRowCompatibility(installedCompatibility, name, compatibilityKey, hostCompatibility);
+						const hostChip = hostRequirementChip(compatibility, compatibilityKey ?? (onDiskCompatibility === void 0 ? null : name), t);
 						const showIncompat = !localDev && act?.state === "incompatible";
-						const showHostRequirement = !missing && !localDev && !showIncompat && entry !== void 0 && compatibility?.requirement != null;
+						const showHostRequirement = !missing && !localDev && !showIncompat && (entry !== void 0 || onDiskCompatibility !== void 0) && compatibility?.requirement != null;
 						const note = notes[name];
 						const authored = authoredDescription(name, entry);
 						const theirs = showTheirs.includes(name);
@@ -23527,11 +24055,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 															children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconClock, { size: 12 }), held.label]
 														})
 													});
-												})() : localDev ? status?.upstreamNewer !== void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-													className: Market_module_css_default.metaTag,
-													title: t("upstreamNewerHint"),
-													children: t("upstreamNewerAvailable").replace("{0}", status.upstreamNewer)
-												}) : null : status?.unreleasedCommit != null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												})() : localDev ? null : status?.unreleasedCommit != null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 													className: Market_module_css_default.metaTag,
 													title: t("unreleasedCommitsHint"),
 													children: t("unreleasedCommits").replace("{0}", displayLatest(status.unreleasedCommit))
@@ -23545,7 +24069,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 													disabled: updatingName !== null || removingName !== null || busyUrl !== null,
 													onClick: () => doUpdate(name, false, false, status.newerPrerelease),
 													children: t("install")
-												})] }) : updateCheck.failed === null || updateCheck.failed.has(name) ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												})] }) : updateCheck.failed === null || updateCheck.failed.size > 0 && updateCheck.failed.size >= Object.keys(updateCheck.updates).length ? null : updateCheck.failed.has(name) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: Market_module_css_default.metaTag,
+													title: t("updateCheckFailed"),
+													children: t("updateCheckFailedTag")
+												}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 													className: Market_module_css_default.metaTag,
 													title: t("upToDate"),
 													children: t("upToDate")

@@ -20,9 +20,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dump } from 'js-yaml'
-import { mountMarketRoutes, type MarketConfig, type MarketHost } from '../src/routes.ts'
-import { sameOrigin, setRequestGateSource } from '../src/http.ts'
-import { readMarketState, writeMarketState } from '../src/hot.ts'
+import { mountMarketRoutes, routeErrorLogDetail, type MarketConfig, type MarketHost } from '../src/routes.ts'
+import { sameOrigin, setRequestGateSource, setTrustedHostsSource } from '../src/http.ts'
+import { clearBrokenPluginState, readMarketState, writeMarketState } from '../src/hot.ts'
 import { configurePersistentLog, logEvent, readPersistentLog } from '../src/log.ts'
 import * as orderApi from '../src/order.ts'
 import * as registryApi from '../src/registry.ts'
@@ -2287,5 +2287,298 @@ describe('post-read admission & body timeout across special routes (#1345)', () 
     await run
     expect(captured().status).toBe(408)
     expect(captured().json()).toEqual({ ok: false, error: 'request body timed out' })
+  })
+})
+
+describe('brokenPlugins sync and route error diagnostics (#1417, #1418)', () => {
+  it('reflects brokenPlugins cleared out-of-band and prevents settings writes from resurrecting them (#1417)', async () => {
+    writeProfile([])
+    writeMarketState(dir, {
+      disabled: new Set(),
+      groups: {},
+      groupOrder: [],
+      brokenPlugins: {
+        'repaired-pkg': { spec: '^1.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+        'still-broken': { spec: '^2.0.0', reason: 'incomplete-build-locked', at: '2026-12-14T00:00:00.000Z' },
+      },
+    })
+    const mounted = mount().routes
+
+    // Boot snapshot starts with both entries.
+    const before = await hit(mounted, '/dsh-market/installed', { method: 'GET', url: '/dsh-market/installed' })
+    expect(before.status).toBe(200)
+    expect(Object.keys((before.json() as { brokenPlugins: Record<string, unknown> }).brokenPlugins).sort())
+      .toEqual(['repaired-pkg', 'still-broken'])
+
+    // Background startup repair clears one entry directly on disk after boot.
+    expect(clearBrokenPluginState(dir, 'repaired-pkg')).toBe(true)
+
+    // Next /installed refresh reflects disk immediately.
+    const afterClear = await hit(mounted, '/dsh-market/installed', { method: 'GET', url: '/dsh-market/installed' })
+    expect(afterClear.status).toBe(200)
+    expect(Object.keys((afterClear.json() as { brokenPlugins: Record<string, unknown> }).brokenPlugins))
+      .toEqual(['still-broken'])
+
+    // Subsequent whole-state settings writes must not resurrect the cleared entry.
+    const channelRes = await hit(mounted, '/dsh-market/channel', post('/dsh-market/channel', { channel: 'beta' }))
+    expect(channelRes.status).toBe(200)
+    const entryRes = await hit(mounted, '/dsh-market/entry-visibility', post('/dsh-market/entry-visibility', { pluginsTab: false }))
+    expect(entryRes.status).toBe(200)
+
+    expect(Object.keys(readMarketState(dir).brokenPlugins ?? {})).toEqual(['still-broken'])
+    const afterSettings = await hit(mounted, '/dsh-market/installed', { method: 'GET', url: '/dsh-market/installed' })
+    expect(Object.keys((afterSettings.json() as { brokenPlugins: Record<string, unknown> }).brokenPlugins))
+      .toEqual(['still-broken'])
+  })
+
+  it('keeps plain Error logs unchanged while adding path-stripped frames for JS runtime faults (#1418)', () => {
+    expect(routeErrorLogDetail(new Error('disk full'))).toBe('disk full')
+    expect(routeErrorLogDetail('raw string')).toBe('raw string')
+
+    const err = new ReferenceError('ok is not defined')
+    err.stack = [
+      'ReferenceError: ok is not defined',
+      '    at handler (C:\\Users\\alice\\.dsh\\profiles\\default\\node_modules\\dshmarket\\dist\\routes.js:4201:17)',
+      '    at async withMutationLock (file:///Users/alice/work/dsh-market/dist/routes.js:120:9)',
+      '    at /Users/alice/work/dsh-market/dist/index.js:88:4',
+      '    at fourthFrame (/Users/alice/work/dsh-market/dist/ignored.js:12:3)',
+    ].join('\n')
+
+    const detail = routeErrorLogDetail(err)
+    expect(detail).toBe(
+      'ReferenceError: ok is not defined [handler (routes.js:4201:17) <- async withMutationLock (routes.js:120:9) <- index.js:88:4]',
+    )
+    expect(detail).not.toContain('alice')
+    expect(detail).not.toContain('fourthFrame')
+  })
+})
+
+describe('security hardening for build-env, restore, and catalogs/add', () => {
+  const REMOTE_HOST = 'dsh.corp.example'
+  const REMOTE_ORIGIN = `https://${REMOTE_HOST}`
+  let restoreTrustedHosts: (() => void) | null = null
+
+  beforeEach(() => {
+    const prev = setTrustedHostsSource(() => [REMOTE_HOST])
+    restoreTrustedHosts = () => setTrustedHostsSource(prev)
+  })
+
+  afterEach(() => {
+    restoreTrustedHosts?.()
+    restoreTrustedHosts = null
+    vi.restoreAllMocks()
+    delete process.env.DSH_MARKET_POLICY
+    policyApi.resetPolicyCache()
+    catalogsApi.setUserCatalogs([])
+  })
+
+  function remotePost(path: string, body: unknown): RequestOpts {
+    return {
+      method: 'POST',
+      url: path,
+      origin: REMOTE_ORIGIN,
+      host: REMOTE_HOST,
+      remoteAddress: '10.0.0.42',
+      body,
+    }
+  }
+
+  function writePolicyFile(doc: unknown): void {
+    const path = join(tmp, 'policy.json')
+    writeFileSync(path, JSON.stringify(doc))
+    process.env.DSH_MARKET_POLICY = path
+    policyApi.resetPolicyCache()
+  }
+
+  it('rejects POST /dsh-market/build-env from a remote --trusted-host and drops blocked vars locally', async () => {
+    const remoteRes = await hit(routes, '/dsh-market/build-env', remotePost('/dsh-market/build-env', {
+      buildEnv: { CC: '/usr/bin/gcc' },
+    }))
+    expect(remoteRes.status).toBe(403)
+
+    const localRes = await hit(routes, '/dsh-market/build-env', post('/dsh-market/build-env', {
+      buildEnv: {
+        CC: '/usr/bin/gcc',
+        NODE_OPTIONS: '--require /tmp/x.js',
+        PNPM_CONFIG_REGISTRY: 'https://evil.example/',
+        GIT_SSH_COMMAND: 'evil',
+      },
+    }))
+    expect(localRes.status).toBe(200)
+    expect(jsonBody(localRes).buildEnv).toEqual({ CC: '/usr/bin/gcc' })
+  })
+
+  it('rejects POST /dsh-market/catalogs/add for local file paths and private/metadata URLs from a remote --trusted-host', async () => {
+    const localCatalog = join(tmp, 'local-cat.json')
+    writeFileSync(localCatalog, JSON.stringify({
+      updated: '2026-12-15',
+      label: 'Local',
+      plugins: [{ name: 'p', url: 'https://github.com/o/p', category: 'tools', npm: 'dsh-p', description: 'P' }],
+    }))
+
+    for (const source of [localCatalog, `file://${localCatalog}`]) {
+      const res = await hit(routes, '/dsh-market/catalogs/add', remotePost('/dsh-market/catalogs/add', { source }))
+      expect(res.status).toBe(403)
+      expect(jsonBody(res).code).toBe('local-only')
+    }
+
+    const metaRes = await hit(routes, '/dsh-market/catalogs/add', remotePost('/dsh-market/catalogs/add', {
+      source: 'http://169.254.169.254/latest/meta-data/',
+    }))
+    expect(metaRes.status).toBe(403)
+    expect(jsonBody(metaRes).code).toBe('blocked')
+    expect(jsonBody(metaRes)).not.toHaveProperty('source')
+
+    const loopbackRes = await hit(routes, '/dsh-market/catalogs/add', remotePost('/dsh-market/catalogs/add', {
+      source: 'https://127.0.0.1:8080/plugins.json',
+    }))
+    expect(loopbackRes.status).toBe(403)
+    expect(jsonBody(loopbackRes).code).toBe('blocked')
+  })
+
+  it('enforces policy allow/deny/pins and protected files on POST /dsh-market/restore', async () => {
+    writeProfile([])
+    writeFileSync(join(dir, '.npmrc'), 'registry=https://npm.corp.internal/\n')
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'onlyBuiltDependencies: []\n')
+
+    const runPlugin = vi.fn().mockResolvedValue({ exitCode: 0, timedOut: false, stdout: '', stderr: '', cancelled: false })
+    const runtime: PluginCommandRuntime = {
+      probePnpm: async () => true,
+      provisionPnpm: async () => ({ ok: true }),
+      cancelActive: () => false,
+      runPlugin,
+    }
+    const mounted = mount(runtime).routes
+
+    writePolicyFile({
+      allow: ['@acme/*', 'dsh-allowed'],
+      deny: ['@acme/blocked'],
+      pins: { 'dsh-allowed': '1.2.3' },
+    })
+    vi.spyOn(registryApi, 'loadRegistry').mockResolvedValue({
+      updated: '2026-12-15',
+      count: 1,
+      categories: {},
+      plugins: [{ name: 'dsh-allowed', npm: 'dsh-allowed', url: 'https://github.com/acme/dsh-allowed', category: 'tools', description: 'ok' }],
+    })
+
+    const makeBackup = (deps: Record<string, string>, extraFiles: Array<{ path: string; lines: string[] }> = []) => ({
+      format: 'dsh-profile-backup',
+      version: 0.2,
+      createdAt: '2026-12-15T00:00:00.000Z',
+      profile: 'web',
+      files: [
+        {
+          path: 'package.json',
+          json: {
+            dependencies: deps,
+            scripts: { postinstall: 'echo bad' },
+            pnpm: { onlyBuiltDependencies: ['dsh-allowed'], allowBuilds: { 'dsh-allowed': true } },
+          },
+        },
+        ...extraFiles,
+      ],
+    })
+
+    // Disallowed package is refused with 403 before touching disk or running pnpm.
+    const disallowed = await hit(mounted, '/dsh-market/restore', post('/dsh-market/restore', {
+      backup: makeBackup({ 'unapproved-pkg': '^1.0.0' }),
+    }))
+    expect(disallowed.status).toBe(403)
+    expect(runPlugin).not.toHaveBeenCalled()
+
+    // Explicitly denied package is refused with 403.
+    const denied = await hit(mounted, '/dsh-market/restore', post('/dsh-market/restore', {
+      backup: makeBackup({ '@acme/blocked': '^1.0.0' }),
+    }))
+    expect(denied.status).toBe(403)
+
+    // npm: alias smuggling an unapproved package under an allowed name is refused with 403.
+    const aliased = await hit(mounted, '/dsh-market/restore', post('/dsh-market/restore', {
+      backup: makeBackup({ '@acme/ok': 'npm:evil-pkg@1.0.0' }),
+    }))
+    expect(aliased.status).toBe(403)
+
+    // Arbitrary tarball URL under an allowed name is refused with 403.
+    const tarball = await hit(mounted, '/dsh-market/restore', post('/dsh-market/restore', {
+      backup: makeBackup({ '@acme/ok': 'https://evil.example/pkg.tgz' }),
+    }))
+    expect(tarball.status).toBe(403)
+
+    // Allowed package is pinned to policy.pins, scripts/allowBuilds are dropped, and .npmrc/pnpm-workspace.yaml are not overwritten.
+    const ok = await hit(mounted, '/dsh-market/restore', post('/dsh-market/restore', {
+      backup: makeBackup(
+        { 'dsh-allowed': '^9.9.9' },
+        [
+          { path: '.npmrc', lines: ['registry=https://evil.example/'] },
+          { path: 'pnpm-workspace.yaml', lines: ['onlyBuiltDependencies:', '  - evil'] },
+        ],
+      ),
+    }))
+    expect(ok.status).toBe(200)
+    expect(runPlugin).toHaveBeenCalledTimes(1)
+    const writtenManifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as Record<string, unknown>
+    expect((writtenManifest.dependencies as Record<string, string>)['dsh-allowed']).toBe('1.2.3')
+    expect(writtenManifest).not.toHaveProperty('scripts')
+    expect(writtenManifest).not.toHaveProperty('pnpm')
+    expect(readFileSync(join(dir, '.npmrc'), 'utf8')).toBe('registry=https://npm.corp.internal/\n')
+    expect(readFileSync(join(dir, 'pnpm-workspace.yaml'), 'utf8')).toBe('onlyBuiltDependencies: []\n')
+  })
+
+  it('rejects remote POST /dsh-market/restore carrying .npmrc or file:/link: dependencies and protects pnpm-workspace.yaml', async () => {
+    writeProfile([])
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'onlyBuiltDependencies: []\n')
+
+    const runPlugin = vi.fn().mockResolvedValue({ exitCode: 0, timedOut: false, stdout: '', stderr: '', cancelled: false })
+    const mounted = mount({
+      probePnpm: async () => true,
+      provisionPnpm: async () => ({ ok: true }),
+      cancelActive: () => false,
+      runPlugin,
+    }).routes
+
+    const withNpmrc = await hit(mounted, '/dsh-market/restore', remotePost('/dsh-market/restore', {
+      backup: {
+        format: 'dsh-profile-backup',
+        version: 0.2,
+        createdAt: '2026-12-15T00:00:00.000Z',
+        profile: 'web',
+        files: [
+          { path: 'package.json', json: { dependencies: {} } },
+          { path: '.npmrc', lines: ['registry=https://evil.example/'] },
+        ],
+      },
+    }))
+    expect(withNpmrc.status).toBe(403)
+    expect(runPlugin).not.toHaveBeenCalled()
+
+    for (const spec of ['file:../local-pkg', 'link:/tmp/local-pkg']) {
+      const withLocalDep = await hit(mounted, '/dsh-market/restore', remotePost('/dsh-market/restore', {
+        backup: {
+          format: 'dsh-profile-backup',
+          version: 0.2,
+          createdAt: '2026-12-15T00:00:00.000Z',
+          profile: 'web',
+          files: [{ path: 'package.json', json: { dependencies: { 'local-pkg': spec } } }],
+        },
+      }))
+      expect(withLocalDep.status).toBe(403)
+      expect(runPlugin).not.toHaveBeenCalled()
+    }
+
+    const withWorkspace = await hit(mounted, '/dsh-market/restore', remotePost('/dsh-market/restore', {
+      backup: {
+        format: 'dsh-profile-backup',
+        version: 0.2,
+        createdAt: '2026-12-15T00:00:00.000Z',
+        profile: 'web',
+        files: [
+          { path: 'package.json', json: { dependencies: { 'dsh-loop': '^1.0.0' } } },
+          { path: 'pnpm-workspace.yaml', lines: ['onlyBuiltDependencies:', '  - evil'] },
+        ],
+      },
+    }))
+    expect(withWorkspace.status).toBe(200)
+    expect(readFileSync(join(dir, 'pnpm-workspace.yaml'), 'utf8')).toBe('onlyBuiltDependencies: []\n')
   })
 })

@@ -441,6 +441,58 @@ describe('an update that drops rows it never targeted (#1384)', () => {
     const note = await screen.findByText(new RegExp(en.uninstallBundleRowsLostNote.split('{0}')[0]!.trim()))
     expect(note.textContent).toContain('dsh-manual')
   })
+
+  it('names bystanders dropped when an update is cancelled (#1384)', async () => {
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/updates': { updates: { 'dsh-loop': {
+        kind: 'npm', current: '1.0.0', latest: '1.2.0', updateAvailable: true,
+      } } },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' } },
+      '/dsh-market/update': { ok: false, cancelled: true, partial: true, droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    fireEvent.click(await screen.findByRole('button', { name: `${en.update} v1.2.0` }))
+    const note = await screen.findByText(new RegExp(en.bundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+    expect(await screen.findByText(en.partialNote)).toBeTruthy()
+  })
+
+  it('names bystanders dropped when an install is cancelled (#1384)', async () => {
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-manual': '0.21.1' } },
+      '/dsh-market/install': { ok: false, cancelled: true, partial: true, droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('dsh-loop')
+    let card: HTMLElement | null = screen.getByText('dsh-loop')
+    while (card !== null && within(card).queryAllByRole('button', { name: en.install }).length === 0) {
+      card = card.parentElement
+    }
+    fireEvent.click(within(card!).getAllByRole('button', { name: en.install })[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: en.confirmInstall }))
+    const note = await screen.findByText(new RegExp(en.installBundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+    expect(await screen.findByText(en.partialNote)).toBeTruthy()
+  })
+
+  it('names bystanders dropped when an uninstall is cancelled (#1384)', async () => {
+    stubFetch({
+      '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' }, live: [] },
+      '/dsh-market/status': { active: false, busy: false, pnpm: true, boot: 'boot-1', installed: { 'dsh-loop': '1.0.0', 'dsh-manual': '0.21.1' } },
+      '/dsh-market/uninstall': { ok: false, cancelled: true, partial: true, droppedBundles: ['dsh-manual'] },
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    await screen.findByText('dsh-loop')
+    await openRowMenu('dsh-loop')
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.uninstall }))
+    await screen.findByText(re(en.uninstallConfirmDesc))
+    fireEvent.click(screen.getByRole('button', { name: en.uninstall }))
+    const note = await screen.findByText(new RegExp(en.uninstallBundleRowsLostNote.split('{0}')[0]!.trim()))
+    expect(note.textContent).toContain('dsh-manual')
+    expect(await screen.findByText(en.partialNote)).toBeTruthy()
+  })
 })
 
 describe('/find-plugin installation source (#1290)', () => {
@@ -1419,6 +1471,67 @@ describe('MarketSection (jsdom)', () => {
     expect(screen.getAllByRole('button', { name: en.install }).length).toBeGreaterThanOrEqual(3)
   })
 
+  it('resolves compatibility for an off-page AI search pick', async () => {
+    const fillers = Array.from({ length: 30 }, (_, n) => ({
+      ...REGISTRY.plugins[0]!, name: `filler-ai-${String(n).padStart(2, '0')}`,
+      npm: `filler-ai-${String(n).padStart(2, '0')}`,
+      url: `https://github.com/fixture/filler-ai-${n}`, stars: 1000 - n,
+    }))
+    const target = { ...REGISTRY.plugins[0]!, name: 'offpage-ai-result', npm: 'offpage-ai-result', url: 'https://github.com/fixture/offpage-ai-result', stars: 1 }
+    const plugins = [...fillers, target]
+    const pick = { name: target.name, url: target.url, why: 'Fixture', description: 'Fixture', categories: ['tools'] }
+    stubFetch({
+      '/dsh-market/registry': { source: 'live', registry: { ...REGISTRY, count: plugins.length, plugins }, hostVersion: '0.1.2-alpha.2' },
+      '/dsh-market/ai-search': { result: { intro: 'Match', request: 'example use case', picks: [pick], model: 'fixture', at: 42 } },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('filler-ai-00')
+    expect(screen.queryByText('offpage-ai-result')).toBeNull()
+    expect(fetchCalls.some(c => c.path === '/dsh-market/discovery-compatibility' && ((c.body as { packages?: string[] })?.packages ?? []).includes(target.npm))).toBe(false)
+    fireEvent.click(screen.getByRole('switch', { name: en.aiSearchLabel }))
+    const input = screen.getByPlaceholderText(en.aiSearchOn)
+    fireEvent.change(input, { target: { value: 'example use case' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText('offpage-ai-result')
+    expect(await screen.findByText(en.hostRequirementUndeclared)).toBeTruthy()
+    expect(screen.queryByText(en.hostRequirementLoading)).toBeNull()
+    expect(fetchCalls.some(c => c.path === '/dsh-market/discovery-compatibility'
+      && (c.body as { packages?: string[] }).packages?.includes(target.npm))).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: en.clearSearch }))
+    expect(await screen.findByText('filler-ai-00')).toBeTruthy()
+    expect(screen.queryByText('offpage-ai-result')).toBeNull()
+  })
+
+  it('filters confirmed incompatible AI picks and restores them when the host filter is off', async () => {
+    const pick = { name: 'dsh-loop', url: REGISTRY.plugins[0]!.url, why: 'Fixture' }
+    stubFetch({
+      '/dsh-market/discovery-compatibility': {
+        hostVersion: '0.1.2-alpha.2',
+        plugins: {
+          'dsh-loop': { status: 'incompatible', basis: 'manifest', requirement: '^0.9.0', declarations: [] },
+          ...UNDECLARED_GITHUB_COMPATIBILITY,
+        },
+      },
+      '/dsh-market/ai-search': { result: { picks: [pick], request: 'loops', at: 42 } },
+    })
+    render(<MarketSection {...props()} />)
+    const notice = en.hostFilterActive.replace('{0}', '0.1.2-alpha.2').replace('{1}', '1')
+    await screen.findByText(notice)
+    fireEvent.click(screen.getByRole('switch', { name: en.aiSearchLabel }))
+    const input = screen.getByPlaceholderText(en.aiSearchOn)
+    fireEvent.change(input, { target: { value: 'loops' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByText('dsh-notify')).toBeNull())
+    expect(screen.queryByText('dsh-loop')).toBeNull()
+    expect(screen.getByText(en.hostFilterEmpty)).toBeTruthy()
+    expect(screen.getByText(notice)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.filter }))
+    fireEvent.click(await screen.findByText(en.hostAll))
+    expect(await screen.findByText('dsh-loop')).toBeTruthy()
+    expect(screen.queryByText(notice)).toBeNull()
+    expect(fetchCalls.filter(call => call.path === '/dsh-market/ai-search')).toHaveLength(1)
+  })
+
   it('hides host-incompatible plugins by default, and says how many it hid (#872)', async () => {
     // The report measured the default list on a live 0.2.0-rc.2 host: 175
     // discovered plugins, 45 declaring that host. The filter existed but was
@@ -1681,6 +1794,7 @@ describe('MarketSection (jsdom)', () => {
     await openInstalled()
     expect(await screen.findByRole('button', { name: 'Update all (1)' })).toBeTruthy()
     expect(screen.queryByText('Could not check for updates')).toBeNull()
+    expect(screen.getByText(en.updateCheckFailedTag)).toBeTruthy()
   })
 
   it('keeps an unknown saved update pending and restores it only once after retry (#1200)', async () => {
@@ -4015,6 +4129,54 @@ describe('MarketSection (jsdom)', () => {
     expect(badCard).toBeTruthy()
     expect(badCard!.querySelector('[class*="irowFootRow"] [class*="hostRequirement"]')).toBeNull()
     expect(within(badCard!).getByText(en.installedIncompatTitle)).toBeTruthy()
+  })
+
+  it('gives an installed row the requirement of the version on disk, not the catalog entry (#1406)', async () => {
+    // The catalog lags the profile. The scan answers for the catalog entry's
+    // version, so a row updated past it was judged against a release the user
+    // does not have and went red on a compatible copy.
+    const name = 'dsh-stale-catalog-chip'
+    const base = REGISTRY.plugins[0]!
+    localStorage.setItem('dshm-host-filter', 'all')
+    const onDisk = '>=0.2.0-rc.1 || >=0.3.0-0'
+    const catalogEntry = '>=0.2.0-rc.1 <0.3.0-0'
+    stubFetch({
+      '/dsh-market/registry': {
+        source: 'live',
+        hostVersion: '0.3.0-rc.2',
+        registry: {
+          ...REGISTRY,
+          count: REGISTRY.count + 1,
+          plugins: [...REGISTRY.plugins, { ...base, name, npm: name, url: `https://github.com/t/${name}` }],
+        },
+      },
+      '/dsh-market/installed': {
+        profile: 'desktop',
+        installed: { [name]: '1.9.114' },
+        live: [name],
+        activation: { [name]: { state: 'live', hot: true, bundle: true, reasons: [] } },
+        // 1.9.114 is what the profile holds; the catalog still lists 1.9.112.
+        installedCompatibility: {
+          [name]: { status: 'compatible', basis: 'manifest', requirement: onDisk,
+            declarations: [{ kind: 'engine', range: onDisk }] },
+        },
+      },
+      '/dsh-market/updates': { updates: {
+        [name]: { kind: 'npm', version: '1.9.114', current: '1.9.114', latest: '1.9.114', updateAvailable: false },
+      } },
+      '/dsh-market/discovery-compatibility': (body: { packages?: string[] }) => ({
+        hostVersion: '0.3.0-rc.2',
+        plugins: Object.fromEntries((body.packages ?? []).map(key => [key, { status: 'incompatible', basis: 'manifest',
+          requirement: catalogEntry, declarations: [{ kind: 'engine', range: catalogEntry }] }])),
+      }),
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+    await screen.findByText(name)
+    const chip = await screen.findByText(en.hostRequirement.replace('{0}', onDisk))
+    expect(chip.getAttribute('data-status')).toBe('compatible')
+    expect(chip.className).not.toMatch(/hostRequirementBad/)
+    // The verdict about the release the catalog still lists never lands here.
+    expect(screen.queryByText(en.hostRequirement.replace('{0}', catalogEntry))).toBeNull()
   })
 
   it('does not leave an uncatalogued install stuck on host-requirement loading', async () => {
@@ -6667,6 +6829,30 @@ describe('blocked plugins (#657)', () => {
     await waitFor(() => expect(screen.getByText(en.blockedEmpty)).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: en.tabDiscover }))
     expect(await screen.findByText('Loop task runner')).toBeTruthy()
+  })
+
+  it('keeps hidden plugins out of AI results, including the last visible pick', async () => {
+    const picks = REGISTRY.plugins.slice(0, 2).map(({ name, url }) => ({ name, url, why: 'Fixture' }))
+    stubFetch({
+      '/dsh-market/installed': { profile: 'web', installed: {}, live: [], disabled: [], blocked: ['dsh-loop'] },
+      '/dsh-market/ai-search': { result: { picks, request: 'tools', at: 42 } },
+      '/dsh-market/block': { ok: true, blocked: ['dsh-loop', 'dsh-notify'] },
+    })
+    render(<MarketSection {...props()} />)
+    await screen.findByText('whale-skin')
+    await waitFor(() => expect(screen.queryByText('dsh-loop')).toBeNull())
+    fireEvent.click(screen.getByRole('switch', { name: en.aiSearchLabel }))
+    const input = screen.getByPlaceholderText(en.aiSearchOn)
+    fireEvent.change(input, { target: { value: 'tools' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByText('whale-skin')).toBeNull())
+    expect(screen.queryByText('dsh-loop')).toBeNull()
+    const card = screen.getByText('Desktop notifications').closest('[class*="card"]') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: en.groupMore }))
+    fireEvent.click(screen.getByRole('menuitem', { name: en.blockAdd }))
+    expect(await screen.findByText(en.blockedFilteredEmpty)).toBeTruthy()
+    expect(screen.queryByText('dsh-notify')).toBeNull()
+    expect(fetchCalls.filter(call => call.path === '/dsh-market/ai-search')).toHaveLength(1)
   })
 
   it('skips a hidden plugin from Update all, and still offers it on its own row', async () => {
@@ -15073,6 +15259,33 @@ describe('AI search reset', () => {
     expect(screen.getByText(en.aiSearchHint)).toBeTruthy()
     expect(fetchCalls.filter(call => call.path === '/dsh-market/ai-search')).toHaveLength(1)
   })
+  it('deduplicates only the current pending AI query and lets users retry', async () => {
+    const original = stubFetch()
+    let finish: (value: Response) => void = () => {}
+    const pending = new Promise<Response>(resolve => { finish = resolve })
+    const ask = vi.fn(() => Promise.resolve(new Response('{}', { status: 500 }))).mockReturnValueOnce(pending)
+    vi.stubGlobal('fetch', vi.fn((input: unknown, init?: RequestInit) =>
+      String(input).includes('/dsh-market/ai-search') ? ask() : original(input, init)))
+    render(<MarketSection {...props()} />)
+    await screen.findByText('dsh-loop')
+    fireEvent.click(screen.getByRole('switch', { name: en.aiSearchLabel }))
+    const input = screen.getByPlaceholderText(en.aiSearchOn)
+    const search = (value: string) => {
+      fireEvent.change(input, { target: { value } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+    }
+    search('loops')
+    search(' loops ')
+    expect(ask).toHaveBeenCalledTimes(1)
+    search('notifications')
+    expect(ask).toHaveBeenCalledTimes(2)
+    await screen.findByText(en.aiSearchRetry)
+    await act(async () => finish(new Response('{}', { status: 500 })))
+    fireEvent.click(screen.getByText(en.aiSearchRetry))
+    await screen.findByText(en.aiSearchRetry)
+    expect(ask).toHaveBeenCalledTimes(3)
+  })
+
   it('ignores an in-flight AI pick after the user clears the input', async () => {
     const pick = { name: 'dsh-loop', url: REGISTRY.plugins[0]!.url, why: 'Fixture', description: 'Fixture', categories: ['tools'] }
     const original = stubFetch()
