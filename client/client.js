@@ -16984,73 +16984,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			});
 		}
 		/**
-		* Sponsors sit in the tab row, logos only (the name is in the tooltip). Every
-		* active sponsor is shown, in sponsors.json order: that order is the ranking.
-		*/
-		function SponsorMark({ lang, t }) {
-			if (!useOrgPolicy().sponsors) return null;
-			const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-			const list = SPONSORS.filter((sponsor) => sponsor.until === null || sponsor.until >= today);
-			if (list.length === 0) return null;
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-				className: Market_module_css_default.sponsorWrap,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: Market_module_css_default.sponsorMark,
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: Market_module_css_default.sponsorLabel,
-						children: t("sponsorsLabel")
-					}), list.map((sponsor) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
-						className: Market_module_css_default.sponsorItem,
-						href: sponsor.url,
-						target: "_blank",
-						rel: "noreferrer sponsored",
-						"aria-label": `${sponsor.name[lang]} · ${sponsor.scope[lang]}`,
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-							className: Market_module_css_default.sponsorLogo,
-							src: sponsor.logo,
-							alt: "",
-							height: 14,
-							style: sponsor.markWidth === void 0 ? void 0 : { maxWidth: sponsor.markWidth }
-						})
-					}, sponsor.id))]
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-					className: Market_module_css_default.sponsorPop,
-					"aria-hidden": "true",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: Market_module_css_default.sponsorPopTitle,
-						children: t("sponsorsPopTitle")
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: Market_module_css_default.sponsorPopGrid,
-						style: { gridTemplateColumns: `repeat(${String(list.length <= 2 ? list.length : list.length <= 4 ? 2 : 3)}, 168px)` },
-						children: list.map((sponsor) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("a", {
-							className: Market_module_css_default.sponsorPopItem,
-							href: sponsor.url,
-							target: "_blank",
-							rel: "noreferrer sponsored",
-							tabIndex: -1,
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: Market_module_css_default.sponsorPopLogo,
-									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("img", {
-										src: sponsor.logo,
-										alt: ""
-									})
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: Market_module_css_default.sponsorPopName,
-									children: sponsor.name[lang]
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: Market_module_css_default.sponsorPopScope,
-									children: sponsor.scope[lang]
-								})
-							]
-						}, sponsor.id))
-					})]
-				})]
-			});
-		}
-		/**
 		* A card's numbers on their own line, under the author: version, downloads,
 		* stars. The dots sit only BETWEEN items that are present, so the line never
 		* starts with one — which is what a single wrapping line used to do.
@@ -19972,62 +19905,45 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 							className: Market_module_css_default.headTop,
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: Market_module_css_default.titleRow,
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MarketLogo, {
-										size: 18,
-										ambient: true,
-										style: { flexShrink: 0 }
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-										className: Market_module_css_default.title,
-										children: t("nav")
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-										className: Market_module_css_default.sub,
-										children: t("subtitle")
-									})
-								]
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MarketLogo, {
+									size: 18,
+									ambient: true,
+									style: { flexShrink: 0 }
+								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
+									className: Market_module_css_default.title,
+									children: t("nav")
+								})]
 							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: Market_module_css_default.titleActions,
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
-										className: Market_module_css_default.repoLink,
-										href: "https://github.com/dsh-market/dsh-market",
-										target: "_blank",
-										rel: "noreferrer",
-										title: "dsh-market · GitHub",
-										children: "dsh-market"
-									}),
-									version !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-										className: Market_module_css_default.marketVersionGroup,
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-												className: Market_module_css_default.version,
-												title: t("versionHint"),
-												children: ["v", version]
-											}),
-											upstreamNewer !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-												className: Market_module_css_default.marketVersionNewer,
-												title: t("upstreamNewerHint"),
-												children: t("upstreamNewerAvailable").replace("{0}", upstreamNewer)
-											}),
-											policy.selfUpdate && marketOffer !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-												type: "button",
-												className: Market_module_css_default.marketVersionUpdate,
-												disabled: updatingName !== null || busyUrl !== null,
-												onClick: takeMarketOffer,
-												children: updatingName === marketOffer.name ? t("updating") : t("marketVersionUpdateNow").replace("{0}", marketOffer.version === null ? "" : ` v${marketOffer.version.replace(/^v/, "")}`)
-											})
-										]
-									}),
-									policy.submitUrl !== false && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
-										className: Market_module_css_default.submitLink,
-										href: typeof policy.submitUrl === "string" ? policy.submitUrl : "https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md",
-										target: "_blank",
-										rel: "noreferrer",
-										children: t("submitPlugin")
-									})
-								]
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+									className: Market_module_css_default.repoLink,
+									href: "https://github.com/dsh-market/dsh-market",
+									target: "_blank",
+									rel: "noreferrer",
+									title: "dsh-market · GitHub",
+									children: "dsh-market"
+								}), version !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+									className: Market_module_css_default.marketVersionGroup,
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+											className: Market_module_css_default.version,
+											title: t("versionHint"),
+											children: ["v", version]
+										}),
+										upstreamNewer !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											className: Market_module_css_default.marketVersionNewer,
+											title: t("upstreamNewerHint"),
+											children: t("upstreamNewerAvailable").replace("{0}", upstreamNewer)
+										}),
+										policy.selfUpdate && marketOffer !== null && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+											type: "button",
+											className: Market_module_css_default.marketVersionUpdate,
+											disabled: updatingName !== null || busyUrl !== null,
+											onClick: takeMarketOffer,
+											children: updatingName === marketOffer.name ? t("updating") : t("marketVersionUpdateNow").replace("{0}", marketOffer.version === null ? "" : ` v${marketOffer.version.replace(/^v/, "")}`)
+										})
+									]
+								})]
 							})]
 						}),
 						showSidebarAdded && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -20196,13 +20112,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 											else doUpdate(record.name, record.updateOptions?.force, record.updateOptions?.restore, record.updateOptions?.compatVersion, false, record.updateOptions?.eligibleVersion, false, record.updateOptions?.compatibleVersion ?? null);
 										});
 									}
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									className: `${Market_module_css_default.grow} ${Market_module_css_default.sponsorSlot}`,
-									children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SponsorMark, {
-										lang,
-										t
-									})
 								})
 							]
 						}),
@@ -21332,11 +21241,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		* `/find-plugin`). Off by default; it costs the user's tokens, so it runs only
 		* on Enter while the switch is on.
 		*/
-		const STORAGE_KEY$1 = "dshm-ai-search";
+		const STORAGE_KEY = "dshm-ai-search";
 		function useAiSearch(t) {
 			const [on, setOn] = (0, react.useState)(() => {
 				try {
-					return localStorage.getItem(STORAGE_KEY$1) === "1";
+					return localStorage.getItem(STORAGE_KEY) === "1";
 				} catch {
 					return false;
 				}
@@ -21385,7 +21294,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				setOn((prev) => {
 					const next = !prev;
 					try {
-						localStorage.setItem(STORAGE_KEY$1, next ? "1" : "0");
+						localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
 					} catch {}
 					if (!next) reset();
 					return next;
@@ -21446,182 +21355,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				status,
 				picks
 			};
-		}
-		//#endregion
-		//#region src/client/AiRecommend.tsx
-		/**
-		* "让 AI 猜你喜欢什么插件" under Recently added on the Discover tab.
-		*
-		* Nothing runs until the user clicks: the click is what lets the market read
-		* their installed and favorited plugins and spend their tokens. The picks are
-		* drawn as the market's own plugin cards, and the last set is kept on this
-		* device so reopening the market shows it again without asking the model.
-		*/
-		const STORAGE_KEY = "dshm-ai-recommend";
-		function readSaved() {
-			try {
-				const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
-				return value?.selectionVersion === 2 && Array.isArray(value.urls) ? value.urls.filter((url) => typeof url === "string") : null;
-			} catch {
-				return null;
-			}
-		}
-		function save(urls) {
-			try {
-				if (urls === null) localStorage.removeItem(STORAGE_KEY);
-				else localStorage.setItem(STORAGE_KEY, JSON.stringify({
-					selectionVersion: 2,
-					urls,
-					at: (/* @__PURE__ */ new Date()).toISOString()
-				}));
-			} catch {}
-		}
-		function AiRecommend({ t, lang, plugins, render }) {
-			const [state, setState] = (0, react.useState)(() => {
-				const urls = readSaved();
-				return urls === null ? { phase: "idle" } : {
-					phase: "done",
-					urls
-				};
-			});
-			const [setupFailed, setSetupFailed] = (0, react.useState)(false);
-			const seq = (0, react.useRef)(0);
-			const byUrl = (0, react.useMemo)(() => new Map(plugins.map((plugin) => [plugin.url, plugin])), [plugins]);
-			const namesOf = (0, react.useCallback)((urls) => urls.flatMap((url) => byUrl.get(url)?.name ?? []), [byUrl]);
-			const run = (0, react.useCallback)((exclude) => {
-				const mine = ++seq.current;
-				setSetupFailed(false);
-				setState({
-					phase: "running",
-					previous: exclude
-				});
-				fetch(api("/dsh-market/ai-recommend"), {
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify({
-						exclude,
-						lang
-					})
-				}).then((res) => readMarketJson(res)).then(({ ok, body }) => {
-					if (mine !== seq.current) return;
-					if (ok && body.result !== void 0) {
-						const urls = body.result.picks.map((pick) => pick.url);
-						save(urls);
-						setState({
-							phase: "done",
-							urls
-						});
-					} else setState({
-						phase: "error",
-						code: body.code ?? "model-failed",
-						message: body.error ?? ""
-					});
-				}).catch((error) => {
-					if (mine === seq.current) setState({
-						phase: "error",
-						code: "model-failed",
-						message: error instanceof Error ? error.message : String(error)
-					});
-				});
-			}, [lang]);
-			const close = (0, react.useCallback)(() => {
-				seq.current += 1;
-				save(null);
-				setState({ phase: "idle" });
-			}, []);
-			const setup = (0, react.useCallback)(() => {
-				openModelSettings().then((ok) => {
-					if (!ok) setSetupFailed(true);
-				});
-			}, []);
-			if (state.phase === "idle") return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				className: Market_module_css_default.recTrigger,
-				"data-dshm-ai-recommend": "idle",
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					className: Market_module_css_default.fpLink,
-					onClick: () => run([]),
-					children: t("recTrigger")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tooltip, {
-					label: t("recHelp"),
-					side: "bottom",
-					delayMs: 150,
-					portal: true,
-					maxWidth: 320,
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-						className: Market_module_css_default.aiHelp,
-						tabIndex: 0,
-						"aria-label": t("recHelp"),
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconQuestionOutline14, { size: 14 })
-					})
-				})]
-			});
-			const items = state.phase === "done" ? state.urls.flatMap((url) => byUrl.get(url) ?? []) : [];
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-				className: Market_module_css_default.recBlock,
-				"aria-labelledby": "dshm-ai-recommend",
-				"data-dshm-ai-recommend": state.phase,
-				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: Market_module_css_default.recHead,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-							id: "dshm-ai-recommend",
-							className: Market_module_css_default.favoritesSectionHead,
-							children: t("recTitle")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-							className: Market_module_css_default.recActions,
-							children: [state.phase === "done" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: "ghost",
-								size: "sm",
-								className: Market_module_css_default.recentHide,
-								onClick: () => run(namesOf(state.urls)),
-								children: t("recMore")
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: "ghost",
-								size: "sm",
-								className: Market_module_css_default.recentHide,
-								onClick: close,
-								children: t("recClose")
-							})]
-						})]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: Market_module_css_default.recStatus,
-						children: [
-							state.phase === "running" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("recRunning") }),
-							state.phase === "done" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: items.length === 0 ? t("recEmpty") : t("fpFoot") }),
-							state.phase === "error" && state.code === "no-model" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-									"data-tone": "error",
-									children: t("recNoModel")
-								}),
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-									size: "sm",
-									variant: "primary",
-									onClick: setup,
-									children: t("recSetupModel")
-								}),
-								setupFailed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("recSetupManual") })
-							] }),
-							state.phase === "error" && state.code === "no-seeds" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("recNoSeeds") }),
-							state.phase === "error" && state.code === "stale-server" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								"data-tone": "error",
-								children: t("staleServer")
-							}),
-							state.phase === "error" && state.code !== "no-model" && state.code !== "no-seeds" && state.code !== "stale-server" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-								"data-tone": "error",
-								children: t("recFailed") + (state.code === "bad-reply" ? t("badReply") : state.message)
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								size: "sm",
-								variant: "outline",
-								onClick: () => run([]),
-								children: t("recRetry")
-							})] })
-						]
-					}),
-					items.length > 0 && render(items)
-				]
-			});
 		}
 		//#endregion
 		//#region src/client/host-directory-picker.ts
@@ -21690,216 +21423,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		/**
 		* The tab bodies of the Market section other than Installed: Backup, Discover, Favorites, Themes and Blocked, plus the "market gone" notice.
 		*/
-		/**
-		* Recently added scrolls sideways, and a thin scrollbar that only shows on
-		* hover (or never, on macOS) does not say so. Two arrows in the section head
-		* do: each one is there only while there is more to see in its direction.
-		*/
-		const RECENT_AUTOPLAY_MS = 1e4;
-		/**
-		* Compute card-aligned horizontal scroll stops for the "Recently added" strip
-		* so every autoplay tick and arrow click lands flush on a whole card boundary
-		* and wraps back to 0 after `ceil(N / perPage)` turns.
-		*/
-		function recentPageStops(row) {
-			const max = Math.max(0, row.scrollWidth - row.clientWidth);
-			if (max <= 2) return [0];
-			const tiles = Array.from(row.children).filter((node) => node instanceof HTMLElement);
-			const first = tiles[0];
-			if (first !== void 0 && first.offsetWidth > 0) {
-				const origin = first.offsetLeft;
-				const lefts = tiles.map((tile) => Math.max(0, tile.offsetLeft - origin));
-				const cardW = first.offsetWidth;
-				const stride = lefts.length > 1 && lefts[1] > 0 ? lefts[1] : cardW;
-				const gap = Math.max(0, stride - cardW);
-				const perPage = Math.max(1, Math.round((row.clientWidth + gap) / stride));
-				const stops = [];
-				for (let i = 0; i < lefts.length; i += perPage) {
-					const target = Math.min(lefts[i], max);
-					if (stops.length === 0 || target > stops[stops.length - 1] + 2) stops.push(target);
-					if (target >= max - 2) break;
-				}
-				if (stops.length === 0) return [0];
-				if (stops[stops.length - 1] < max - 2) stops.push(max);
-				return stops;
-			}
-			const step = Math.max(1, row.clientWidth);
-			const stops = [0];
-			for (let pos = step; pos < max - 2; pos += step) stops.push(pos);
-			if (stops[stops.length - 1] < max - 2) stops.push(max);
-			return stops;
-		}
-		function nextRecentPageStop(row, direction, wrap = false) {
-			const stops = recentPageStops(row);
-			const current = row.scrollLeft;
-			if (direction === 1) {
-				const next = stops.find((stop) => stop > current + 2);
-				if (next !== void 0) return next;
-				return wrap ? 0 : stops[stops.length - 1];
-			}
-			for (let i = stops.length - 1; i >= 0; i -= 1) if (stops[i] < current - 2) return stops[i];
-			return 0;
-		}
-		function RecentArrows({ rowRef, t }) {
-			const [edges, setEdges] = (0, react.useState)({
-				left: false,
-				right: false
-			});
-			const arrowsRef = (0, react.useRef)(null);
-			(0, react.useEffect)(() => {
-				const row = rowRef.current;
-				if (row === null) return;
-				const measure = () => {
-					const max = row.scrollWidth - row.clientWidth;
-					setEdges({
-						left: row.scrollLeft > 2,
-						right: row.scrollLeft < max - 2
-					});
-				};
-				measure();
-				row.addEventListener("scroll", measure, { passive: true });
-				const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-				observer?.observe(row);
-				return () => {
-					row.removeEventListener("scroll", measure);
-					observer?.disconnect();
-				};
-			}, [rowRef]);
-			const [round, setRound] = (0, react.useState)(0);
-			const hasOverflow = edges.left || edges.right;
-			(0, react.useEffect)(() => {
-				const row = rowRef.current;
-				if (row === null) return;
-				const arrows = arrowsRef.current;
-				const behavior = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-				const isHovered = (el) => {
-					if (el === null) return false;
-					try {
-						return el.matches(":hover");
-					} catch {
-						return false;
-					}
-				};
-				const isFocused = (el) => el !== null && document.activeElement !== null && el.contains(document.activeElement);
-				let pointerRow = isHovered(row);
-				let pointerArrows = isHovered(arrows);
-				let focusRow = isFocused(row);
-				let focusArrows = isFocused(arrows);
-				let timer = null;
-				const isHeld = () => pointerRow || pointerArrows || focusRow || focusArrows || isHovered(row) || isHovered(arrows) || document.hidden;
-				const cancel = () => {
-					if (timer !== null) {
-						clearInterval(timer);
-						timer = null;
-					}
-				};
-				const schedule = () => {
-					cancel();
-					if (isHeld()) return;
-					timer = setInterval(() => {
-						if (isHeld()) return;
-						if (row.scrollWidth - row.clientWidth <= 2) return;
-						const target = nextRecentPageStop(row, 1, true);
-						row.scrollTo({
-							left: target,
-							behavior
-						});
-					}, RECENT_AUTOPLAY_MS);
-				};
-				const onRowEnter = () => {
-					pointerRow = true;
-					cancel();
-				};
-				const onRowLeave = () => {
-					pointerRow = false;
-					schedule();
-				};
-				const onRowFocusIn = () => {
-					focusRow = true;
-					cancel();
-				};
-				const onRowFocusOut = (event) => {
-					focusRow = event.relatedTarget instanceof Node && row.contains(event.relatedTarget);
-					if (!focusRow) schedule();
-				};
-				const onArrowsEnter = () => {
-					pointerArrows = true;
-					cancel();
-				};
-				const onArrowsLeave = () => {
-					pointerArrows = false;
-					schedule();
-				};
-				const onArrowsFocusIn = () => {
-					focusArrows = true;
-					cancel();
-				};
-				const onArrowsFocusOut = (event) => {
-					focusArrows = arrows !== null && event.relatedTarget instanceof Node && arrows.contains(event.relatedTarget);
-					if (!focusArrows) schedule();
-				};
-				const onVisibility = () => {
-					if (document.hidden) cancel();
-					else schedule();
-				};
-				row.addEventListener("mouseenter", onRowEnter);
-				row.addEventListener("mouseleave", onRowLeave);
-				row.addEventListener("focusin", onRowFocusIn);
-				row.addEventListener("focusout", onRowFocusOut);
-				arrows?.addEventListener("mouseenter", onArrowsEnter);
-				arrows?.addEventListener("mouseleave", onArrowsLeave);
-				arrows?.addEventListener("focusin", onArrowsFocusIn);
-				arrows?.addEventListener("focusout", onArrowsFocusOut);
-				document.addEventListener("visibilitychange", onVisibility);
-				schedule();
-				return () => {
-					cancel();
-					row.removeEventListener("mouseenter", onRowEnter);
-					row.removeEventListener("mouseleave", onRowLeave);
-					row.removeEventListener("focusin", onRowFocusIn);
-					row.removeEventListener("focusout", onRowFocusOut);
-					arrows?.removeEventListener("mouseenter", onArrowsEnter);
-					arrows?.removeEventListener("mouseleave", onArrowsLeave);
-					arrows?.removeEventListener("focusin", onArrowsFocusIn);
-					arrows?.removeEventListener("focusout", onArrowsFocusOut);
-					document.removeEventListener("visibilitychange", onVisibility);
-				};
-			}, [
-				rowRef,
-				round,
-				hasOverflow
-			]);
-			if (!hasOverflow) return null;
-			const page = (direction) => {
-				const row = rowRef.current;
-				if (row === null) return;
-				setRound((value) => value + 1);
-				const behavior = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-				row.scrollTo({
-					left: nextRecentPageStop(row, direction, false),
-					behavior
-				});
-			};
-			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-				ref: arrowsRef,
-				className: Market_module_css_default.recentArrows,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					className: Market_module_css_default.recentArrow,
-					disabled: !edges.left,
-					"aria-label": t("recentPrev"),
-					onClick: () => page(-1),
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconChevronLeftOutline14, { size: 14 })
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					className: Market_module_css_default.recentArrow,
-					disabled: !edges.right,
-					"aria-label": t("recentNext"),
-					onClick: () => page(1),
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconChevronRightOutline14, { size: 14 })
-				})]
-			});
-		}
 		const HOST_FILTER_NOTE_KEY = "dshm-host-filter-note-closed";
 		/**
 		* How many incompatible plugins the compatibility filter hid on this page.
@@ -22323,7 +21846,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		function DiscoverTab({ c }) {
 			const { basePage, bodyRef, cat, catalogPreview, categories, catsExpanded, catsStuck, catsWrapRef, changePageSize, compatibleWithHost, currentPage, data: catalog, discoverMore, discoverSearchReset, goToPage, hasRecent, hideRecent, hostCompatibility, hostVerdict, hostVersion, lang, loadCatalog, loadError, pagePlugins, pageSize, pluginCard, pluginsAll, pluginsUnblocked, q, recentCollapsed, recentHidden, recentPlugins, recentTile, resetDiscoverSearch, setCat, source, setSource, setCatsOpen, setCatsSentinel, setCompatibleWithHost, setQ, setSortDir, setSortField, setStuckExpanded, setTimeRange, showRecent, sortDir, sortField, surface, t, timeRange, toggleRecentCollapsed, totalPages, visibleCats } = c;
 			const data = catalog ?? catalogPreview;
-			const recentRowRef = (0, react.useRef)(null);
+			(0, react.useRef)(null);
 			const failedSources = useFailedSources();
 			const aiSearch = useAiSearch(t);
 			const aiMatches = (0, react.useMemo)(() => {
@@ -22445,57 +21968,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					onRetry: () => {
 						loadCatalog();
 					}
-				}),
-				aiPlugins === null && hasRecent && (recentHidden ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-					type: "button",
-					className: Market_module_css_default.recentShow,
-					onClick: showRecent,
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconChevronRightOutline14, { size: 14 }), t("recentShow")]
-				}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
-					className: Market_module_css_default.recentBlock,
-					"aria-labelledby": "dshm-recently-added",
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-						className: Market_module_css_default.recentHead,
-						children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-								id: "dshm-recently-added",
-								className: Market_module_css_default.favoritesSectionHead,
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
-									type: "button",
-									className: Market_module_css_default.recentToggle,
-									"aria-expanded": !recentCollapsed,
-									"aria-controls": "dshm-recent-grid",
-									onClick: toggleRecentCollapsed,
-									children: [recentCollapsed ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconChevronRightOutline14, { size: 14 }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconChevronDownOutline14, { size: 14 }), t("recentlyAdded")]
-								})
-							}),
-							!recentCollapsed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(RecentArrows, {
-								rowRef: recentRowRef,
-								t
-							}),
-							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
-								variant: "ghost",
-								size: "sm",
-								className: Market_module_css_default.recentHide,
-								onClick: hideRecent,
-								children: t("recentHide")
-							})
-						]
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-						id: "dshm-recent-grid",
-						ref: recentRowRef,
-						className: recentCollapsed ? `${Market_module_css_default.recentRow} ${Market_module_css_default.recentCollapsed}` : Market_module_css_default.recentRow,
-						children: recentPlugins.map((plugin) => recentTile(plugin))
-					})]
-				})),
-				aiPlugins === null && q.trim() === "" && cat === "all" && source === "all" && timeRange === "all" && sortField === "downloads" && sortDir === "desc" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(AiRecommend, {
-					t,
-					lang,
-					plugins: data.plugins,
-					render: (items) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Masonry, {
-						items,
-						render: (plugin) => pluginCard(plugin)
-					})
 				}),
 				visiblePicks !== null ? visiblePicks.length === 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(EmptyResults, {
 					message: aiPlugins?.length ? "hostFilterEmpty" : aiMatches?.length ? "blockedFilteredEmpty" : "aiSearchEmpty",
