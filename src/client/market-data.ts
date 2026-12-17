@@ -11,7 +11,7 @@ import type { StartupRepairSnapshot } from '../startup-repair-report.ts'
 import type { CheckoutRecoveryStatus } from '../pending-checkout-links.ts'
 export type { SharedHostPackageDependencyFinding } from '../diagnostics.ts'
 
-import type { LocalizedText, RegistryPlugin, ListQuery } from '../catalog-query.ts'
+import type { LocalizedText, RegistryPlugin, ListQuery, HostCompatibility, HostCompatibilityMap } from '../catalog-query.ts'
 import { pluginCategories, visiblePlugins } from '../catalog-query.ts'
 export type { LocalizedText, RegistryPlugin, HostCompatibility, HostCompatibilityMap, TimeRange, ListQuery } from '../catalog-query.ts'
 export { TIME_RANGE_DAYS, pluginCategories, hostCompatibilityKey, isMarketItself, withinDays, visiblePlugins } from '../catalog-query.ts'
@@ -102,19 +102,6 @@ export function sourceErrorText(error: SourceError | undefined, t: Translate): s
   return t(key).replace('{0}', error.detail)
 }
 
-/** Discovery-time verdict derived from a package's public manifest. */
-export interface HostCompatibility {
-  status: 'compatible' | 'incompatible' | 'unknown'
-  basis: 'manifest' | 'undeclared' | 'unavailable'
-  requirement: string | null
-  declarations: Array<{ kind: 'engine' | 'peer' | 'dependency'; package?: string; range: string }>
-  retryAfterMs?: number
-  catalogChanged?: true
-}
-
-/** npm package name or GitHub catalog URL -> discovery-time host verdict. */
-export type HostCompatibilityMap = Record<string, HostCompatibility>
-
 /**
  * The host requirement an installed row may show, and which version it
  * describes (#1406).
@@ -138,12 +125,6 @@ export function installedRowCompatibility(
   const local = onDisk?.[name]
   if (local !== undefined) return local
   return scanKey === null ? undefined : scan[scanKey]
-}
-
-/** Keep GitHub packages in one repository distinct, independently of their display names. */
-export function hostCompatibilityKey(plugin: Pick<RegistryPlugin, 'npm' | 'url'>): string | null {
-  if (typeof plugin.npm === 'string' && plugin.npm !== '') return NPM_NAME_RE.test(plugin.npm) ? plugin.npm : null
-  return parseSourceUrl(plugin.url) === null ? null : plugin.url
 }
 
 /** Profile dependency map: package name → install spec. */
