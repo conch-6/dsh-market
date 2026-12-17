@@ -19901,19 +19901,9 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					ref: headRef,
 					className: Market_module_css_default.head,
 					children: [
-						/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 							className: Market_module_css_default.headTop,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-								className: Market_module_css_default.titleRow,
-								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(MarketLogo, {
-									size: 18,
-									ambient: true,
-									style: { flexShrink: 0 }
-								}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("h2", {
-									className: Market_module_css_default.title,
-									children: t("nav")
-								})]
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+							children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 								className: Market_module_css_default.titleActions,
 								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
 									className: Market_module_css_default.repoLink,
@@ -19944,7 +19934,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 										})
 									]
 								})]
-							})]
+							})
 						}),
 						showSidebarAdded && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 							className: Market_module_css_default.sidebarTip,
