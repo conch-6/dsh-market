@@ -31,7 +31,6 @@ import type { MarketSyncCtx } from './market-sync.ts'
 import type { MarketOperationsCtx } from './market-operations.ts'
 import type { MarketSectionProps } from './market-types.ts'
 import { useAiSearch } from './AiSearch.tsx'
-import { AiRecommend } from './AiRecommend.tsx'
 import { useDirectoryPickerAvailable } from './host-directory-picker.ts'
 
 type MarketGoneNoticeCtx = { props: MarketSectionProps }
@@ -684,41 +683,6 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
               </div>
               </div>
               <SourceProblems sources={failedSources} lang={lang} t={t} onRetry={() => { void loadCatalog() }} />
-              {aiPlugins === null && hasRecent && (recentHidden
-                ? <button type="button" className={css.recentShow} onClick={showRecent}>
-                    <IconChevronRightOutline14 size={14} />{t('recentShow')}
-                  </button>
-                : <section className={css.recentBlock} aria-labelledby="dshm-recently-added">
-                    <div className={css.recentHead}>
-                      <h3 id="dshm-recently-added" className={css.favoritesSectionHead}>
-                        <button
-                          type="button"
-                          className={css.recentToggle}
-                          aria-expanded={!recentCollapsed}
-                          aria-controls="dshm-recent-grid"
-                          onClick={toggleRecentCollapsed}
-                        >
-                          {recentCollapsed ? <IconChevronRightOutline14 size={14} /> : <IconChevronDownOutline14 size={14} />}
-                          {t('recentlyAdded')}
-                        </button>
-                      </h3>
-                      {!recentCollapsed && <RecentArrows rowRef={recentRowRef} t={t} />}
-                      <Button variant="ghost" size="sm" className={css.recentHide} onClick={hideRecent}>{t('recentHide')}</Button>
-                    </div>
-                    {/* #940: clipped in place, never unmounted. */}
-                    <div
-                      id="dshm-recent-grid"
-                      ref={recentRowRef}
-                      className={recentCollapsed ? `${css.recentRow} ${css.recentCollapsed}` : css.recentRow}
-                    >
-                      {recentPlugins.map(plugin => recentTile(plugin))}
-                    </div>
-                  </section>
-              )}
-              {aiPlugins === null && q.trim() === '' && cat === 'all' && source === 'all'
-                && timeRange === 'all' && sortField === 'downloads' && sortDir === 'desc' && (
-                <AiRecommend t={t} lang={lang} plugins={data.plugins} render={items => <Masonry items={items} render={plugin => pluginCard(plugin)} />} />
-              )}
               {visiblePicks !== null
                 ? (visiblePicks.length === 0
                     ? <EmptyResults message={aiPlugins?.length ? 'hostFilterEmpty' : aiMatches?.length ? 'blockedFilteredEmpty' : 'aiSearchEmpty'} t={t} />

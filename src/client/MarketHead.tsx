@@ -29,7 +29,6 @@ import {
 } from './update-notifications.ts'
 import { MarketLogo } from './MarketLogo.tsx'
 import { writeSidebarTipDismissed } from './market-helpers.ts'
-import { HOVER_TIP_DELAY_MS, SponsorMark } from './MarketCardParts.tsx'
 import { useOrgPolicy } from './org-policy.ts'
 import { activationMeta, HostDependencyDiagnostics } from './MarketStatusParts.tsx'
 import type { MarketStateCtx } from './market-state.tsx'
@@ -147,7 +146,6 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
         <div className={css.titleRow}>
           <MarketLogo size={18} ambient style={{ flexShrink: 0 }} />
           <h2 className={css.title}>{t('nav')}</h2>
-          <p className={css.sub}>{t('subtitle')}</p>
           </div>
           <div className={css.titleActions}>
           {/* A quiet pointer back to the project — most visitors reach the
@@ -175,14 +173,6 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
                   : t('marketVersionUpdateNow').replace('{0}', marketOffer.version === null ? '' : ` v${marketOffer.version.replace(/^v/, '')}`)}</button>
               )}
             </span>
-          )}
-          {policy.submitUrl !== false && (
-            <a
-              className={css.submitLink}
-              href={typeof policy.submitUrl === 'string' ? policy.submitUrl : 'https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/blob/main/contributing.md'}
-              target="_blank"
-              rel="noreferrer"
-            >{t('submitPlugin')}</a>
           )}
           </div>
         </div>
@@ -331,12 +321,6 @@ export function MarketHead({ c }: { c: MarketHeadCtx }) {
               })
             }}
           />
-          {/* Sponsors live in the spacer. It never shrinks below the mark, so
-              when the row has no room the spacer (and the buttons after it)
-              moves to the next line instead of hiding a sponsor. */}
-          <span className={`${css.grow} ${css.sponsorSlot}`}>
-            <SponsorMark lang={lang} t={t} />
-          </span>
         </div>
         {!marketGone && updateCheckFailed && (
           <div className={css.updateCheckNotice}>
