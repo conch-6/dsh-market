@@ -3620,7 +3620,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			return !subpath.split("/").some((seg) => seg === "" || seg === "." || seg === "..");
 		}
 		/** Registry tarball names must be plain npm package names, nothing fancier. */
-		const NPM_NAME_RE$1 = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+		const NPM_NAME_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 		/**
 		* A curated, prebuilt GitHub Release archive accepted as a pnpm target —
 		* but only one belonging to `repo`, the entry's own `owner/name`.
@@ -3678,16 +3678,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		function installTargetFor(entry) {
 			if (entry.source !== void 0 && typeof entry.offlineTarball === "string" && entry.offlineTarball !== "") return `file:${entry.offlineTarball}`;
-			const hasNpm = typeof entry.npm === "string" && NPM_NAME_RE$1.test(entry.npm);
+			const hasNpm = typeof entry.npm === "string" && NPM_NAME_RE.test(entry.npm);
 			if (entry.source !== void 0 && !hasNpm && typeof entry.git === "string" && /^git\+(?:https?|ssh):\/\//u.test(entry.git)) return entry.git;
 			const source = parseSourceUrl(entry.url);
 			if (source === null) {
 				if (entry.source === void 0) return null;
-				if (typeof entry.npm === "string" && NPM_NAME_RE$1.test(entry.npm)) return entry.npm;
+				if (typeof entry.npm === "string" && NPM_NAME_RE.test(entry.npm)) return entry.npm;
 				return typeof entry.git === "string" && /^git\+(?:https?|ssh):\/\//u.test(entry.git) ? entry.git : null;
 			}
 			if (source.subpath === null && source.repo.toLowerCase() === MARKET_REPO) return MARKET_NPM_NAME;
-			if (typeof entry.npm === "string" && NPM_NAME_RE$1.test(entry.npm)) return entry.npm;
+			if (typeof entry.npm === "string" && NPM_NAME_RE.test(entry.npm)) return entry.npm;
 			const tarball = releaseTarballTarget(entry.tarball, source.repo);
 			if (tarball !== null) return tarball;
 			return githubSourceTarget(source);
@@ -3812,6 +3812,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}
 			return categories;
 		}
+		/** Keep GitHub packages in one repository distinct, independently of their display names. */
+		function hostCompatibilityKey(plugin) {
+			if (typeof plugin.npm === "string" && plugin.npm !== "") return NPM_NAME_RE.test(plugin.npm) ? plugin.npm : null;
+			return parseSourceUrl(plugin.url) === null ? null : plugin.url;
+		}
 		//#endregion
 		//#region src/client/market-data.ts
 		/** One registry entry from /dsh-market/registry. */
@@ -3887,11 +3892,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const local = onDisk?.[name];
 			if (local !== void 0) return local;
 			return scanKey === null ? void 0 : scan[scanKey];
-		}
-		/** Keep GitHub packages in one repository distinct, independently of their display names. */
-		function hostCompatibilityKey(plugin) {
-			if (typeof plugin.npm === "string" && plugin.npm !== "") return NPM_NAME_RE.test(plugin.npm) ? plugin.npm : null;
-			return parseSourceUrl(plugin.url) === null ? null : plugin.url;
 		}
 		/**
 		* Whether a queued operation still applies — `null` when it does.
