@@ -348,6 +348,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfRemovedHint: "重启 DeepSeek Harness 后完全清理。",
 			setSelfFailed: "操作失败",
 			versionHint: "插件市场版本 — 反馈问题时请附上",
+			upstreamNewerAvailable: "上游已到 {0}",
+			upstreamNewerHint: "这是本地源码版（修改版），市场不会覆盖它。这里只是告诉你官方已发布更新版本。",
 			marketVersionWaiting: "（有新版）",
 			marketVersionUpdateNow: "有新版{0}，点击更新",
 			marketVersionAvailableAt: "{0} 于 {1} 可更新",
@@ -1404,6 +1406,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfRemovedHint: "Restart DeepSeek Harness to finish cleaning up.",
 			setSelfFailed: "The operation failed",
 			versionHint: "Plugin market version — include it when reporting an issue",
+			upstreamNewerAvailable: "Upstream is at {0}",
+			upstreamNewerHint: "This is your local checkout (modified fork); the market will not overwrite it. This only says the official release has moved ahead.",
 			marketVersionWaiting: "(New version)",
 			marketVersionUpdateNow: "New version{0}: update",
 			marketVersionAvailableAt: "{0} available at {1}",
@@ -2459,6 +2463,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			setSelfRemovedHint: "DeepSeek Harness を再起動すると完全にクリーンアップされます。",
 			setSelfFailed: "操作に失敗しました",
 			versionHint: "プラグインマーケットのバージョン — 問題を報告するときに添えてください",
+			upstreamNewerAvailable: "上流は {0} になりました",
+			upstreamNewerHint: "これはローカルのソース版（改造版）です。マーケットが上書きすることはありません。公式の新しい版が出たという情報だけを示しています。",
 			marketVersionWaiting: "（新バージョン）",
 			marketVersionUpdateNow: "新バージョン{0}：更新する",
 			marketVersionAvailableAt: "{0} は {1} に更新可能",
@@ -3601,268 +3607,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			};
 		}
 		//#endregion
-		//#region src/search-synonyms.ts
-		const SEARCH_SYNONYM_GROUPS = [
-			{
-				terms: [
-					"通知",
-					"notify",
-					"notification",
-					"notifier",
-					"消息提醒"
-				],
-				broad: ["提醒", "reminder"]
-			},
-			{ terms: [
-				"生图",
-				"画图",
-				"绘图",
-				"作图",
-				"出图",
-				"图片生成",
-				"生成图片",
-				"生成图",
-				"文生图",
-				"image generation",
-				"image gen",
-				"imagegen",
-				"text2img",
-				"text to image"
-			] },
-			{ terms: ["视频", "video"] },
-			{ terms: [
-				"飞书",
-				"feishu",
-				"lark"
-			] },
-			{ terms: [
-				"微信",
-				"wechat",
-				"weixin"
-			] },
-			{ terms: [
-				"企业微信",
-				"企微",
-				"wecom"
-			] },
-			{ terms: ["钉钉", "dingtalk"] },
-			{ terms: [
-				"qq",
-				"qqbot",
-				"onebot",
-				"napcat"
-			] },
-			{ terms: [
-				"记忆",
-				"长期记忆",
-				"记忆库",
-				"memory",
-				"long term memory"
-			] },
-			{ terms: [
-				"主题",
-				"皮肤",
-				"配色",
-				"换肤",
-				"theme",
-				"skin",
-				"color scheme"
-			] },
-			{
-				terms: [
-					"语音",
-					"voice",
-					"speech"
-				],
-				broad: [
-					"tts",
-					"stt",
-					"朗读",
-					"语音识别",
-					"语音合成",
-					"text to speech",
-					"speech to text"
-				]
-			},
-			{ terms: [
-				"tts",
-				"text to speech",
-				"朗读",
-				"语音合成",
-				"文字转语音"
-			] },
-			{ terms: [
-				"stt",
-				"asr",
-				"speech to text",
-				"语音识别",
-				"语音转文字",
-				"听写"
-			] },
-			{ terms: [
-				"翻译",
-				"translate",
-				"translation",
-				"translator",
-				"双语",
-				"bilingual"
-			] },
-			{ terms: [
-				"搜索",
-				"检索",
-				"search",
-				"联网搜索",
-				"网页搜索",
-				"web search"
-			] },
-			{
-				terms: ["浏览器", "browser"],
-				broad: [
-					"chrome",
-					"cdp",
-					"playwright",
-					"puppeteer",
-					"网页自动化"
-				]
-			},
-			{ terms: [
-				"mcp",
-				"model context protocol",
-				"模型上下文协议"
-			] },
-			{ terms: [
-				"模型接入",
-				"接入模型",
-				"模型供应商",
-				"模型提供商",
-				"自定义模型",
-				"provider"
-			] },
-			{ terms: [
-				"api key",
-				"apikey",
-				"密钥",
-				"api 密钥"
-			] },
-			{ terms: [
-				"费用",
-				"花费",
-				"计费",
-				"账单",
-				"cost",
-				"billing"
-			] },
-			{ terms: [
-				"用量",
-				"额度",
-				"usage",
-				"quota"
-			] },
-			{
-				terms: [
-					"上下文",
-					"上下文窗口",
-					"context window",
-					"context"
-				],
-				broad: [
-					"上下文压缩",
-					"context compression",
-					"compaction"
-				]
-			},
-			{ terms: [
-				"上下文压缩",
-				"context compression",
-				"compaction"
-			] },
-			{ terms: [
-				"ppt",
-				"pptx",
-				"powerpoint",
-				"幻灯片",
-				"slides",
-				"演示文稿"
-			] },
-			{ terms: [
-				"excel",
-				"xlsx",
-				"spreadsheet"
-			] },
-			{ terms: [
-				"docx",
-				"word 文档",
-				"microsoft word"
-			] },
-			{ terms: ["剪贴板", "clipboard"] },
-			{ terms: [
-				"邮件",
-				"邮箱",
-				"email",
-				"mail"
-			] },
-			{ terms: [
-				"定时",
-				"定时任务",
-				"计划任务",
-				"cron"
-			] },
-			{ terms: [
-				"git",
-				"版本控制",
-				"version control"
-			] },
-			{
-				terms: [
-					"终端",
-					"terminal",
-					"shell",
-					"命令行",
-					"command line"
-				],
-				broad: [
-					"pty",
-					"tmux",
-					"tui"
-				]
-			},
-			{
-				terms: [
-					"桌宠",
-					"宠物",
-					"桌面宠物",
-					"看板娘",
-					"pet",
-					"mascot"
-				],
-				broad: ["live2d"]
-			},
-			{
-				terms: [
-					"手机",
-					"手机端",
-					"移动端",
-					"mobile",
-					"phone"
-				],
-				broad: [
-					"pwa",
-					"android",
-					"ios"
-				]
-			},
-			{
-				terms: [
-					"远程",
-					"远程控制",
-					"远程访问",
-					"remote",
-					"remote control"
-				],
-				broad: ["内网穿透", "tunnel"]
-			}
-		];
-		//#endregion
 		//#region src/sources.ts
 		/**
 		* Registry-source knowledge: how a curated registry entry's URL maps to an
@@ -3876,7 +3620,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			return !subpath.split("/").some((seg) => seg === "" || seg === "." || seg === "..");
 		}
 		/** Registry tarball names must be plain npm package names, nothing fancier. */
-		const NPM_NAME_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+		const NPM_NAME_RE$1 = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 		/**
 		* A curated, prebuilt GitHub Release archive accepted as a pnpm target —
 		* but only one belonging to `repo`, the entry's own `owner/name`.
@@ -3934,16 +3678,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		*/
 		function installTargetFor(entry) {
 			if (entry.source !== void 0 && typeof entry.offlineTarball === "string" && entry.offlineTarball !== "") return `file:${entry.offlineTarball}`;
-			const hasNpm = typeof entry.npm === "string" && NPM_NAME_RE.test(entry.npm);
+			const hasNpm = typeof entry.npm === "string" && NPM_NAME_RE$1.test(entry.npm);
 			if (entry.source !== void 0 && !hasNpm && typeof entry.git === "string" && /^git\+(?:https?|ssh):\/\//u.test(entry.git)) return entry.git;
 			const source = parseSourceUrl(entry.url);
 			if (source === null) {
 				if (entry.source === void 0) return null;
-				if (typeof entry.npm === "string" && NPM_NAME_RE.test(entry.npm)) return entry.npm;
+				if (typeof entry.npm === "string" && NPM_NAME_RE$1.test(entry.npm)) return entry.npm;
 				return typeof entry.git === "string" && /^git\+(?:https?|ssh):\/\//u.test(entry.git) ? entry.git : null;
 			}
 			if (source.subpath === null && source.repo.toLowerCase() === MARKET_REPO) return MARKET_NPM_NAME;
-			if (typeof entry.npm === "string" && NPM_NAME_RE.test(entry.npm)) return entry.npm;
+			if (typeof entry.npm === "string" && NPM_NAME_RE$1.test(entry.npm)) return entry.npm;
 			const tarball = releaseTarballTarget(entry.tarball, source.repo);
 			if (tarball !== null) return tarball;
 			return githubSourceTarget(source);
@@ -4055,6 +3799,20 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}
 		}
 		//#endregion
+		//#region src/catalog-query.ts
+		/** Category ids for one entry, de-duplicated in declaration order. */
+		function pluginCategories(plugin) {
+			const values = Array.isArray(plugin.category) ? plugin.category : [plugin.category];
+			const categories = [];
+			const seen = /* @__PURE__ */ new Set();
+			for (const value of values) {
+				if (typeof value !== "string" || value === "" || seen.has(value)) continue;
+				seen.add(value);
+				categories.push(value);
+			}
+			return categories;
+		}
+		//#endregion
 		//#region src/client/market-data.ts
 		/** One registry entry from /dsh-market/registry. */
 		/**
@@ -4077,18 +3835,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const relative = path.replace(/^\/+/, "");
 			if (typeof document === "undefined") return `/${relative}`;
 			return new URL(relative, document.baseURI).pathname;
-		}
-		/** Category ids for one entry, de-duplicated in declaration order. */
-		function pluginCategories(plugin) {
-			const values = Array.isArray(plugin.category) ? plugin.category : [plugin.category];
-			const categories = [];
-			const seen = /* @__PURE__ */ new Set();
-			for (const value of values) {
-				if (typeof value !== "string" || value === "" || seen.has(value)) continue;
-				seen.add(value);
-				categories.push(value);
-			}
-			return categories;
 		}
 		/**
 		* Whether an entry's link is a GitHub repository page. Entries from an added
@@ -4312,242 +4058,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			if (/\b(tui|cli|tty|terminal)\b|终端|命令行/i.test(plugin.name)) return true;
 			const positiveDesc = (plugin.description && (plugin.description[lang] || plugin.description.en) || "").replace(/\b(?:no|without)\b[^.!?;:，。！？；\n]{0,80}\b(?:tui|cli|tty|terminal)\b/gi, "").replace(/(?:无需|无须|不需要|不用)[^。！？；\n]{0,48}(?:tui|cli|tty|terminal|终端|命令行)/gi, "");
 			return /\b(?:terminal|cli)[ -]only\b|\btui (?:app|plugin|client)\b|\bterminal (?:ui|app|plugin|client)\b|\bcommand[- ]line (?:tool|interface|app|client|plugin)\b|命令行(?:工具|插件|应用|界面|客户端)|终端(?:工具|插件|应用|界面|客户端)|只在终端|仅在终端|需要(?:一个)?终端|在终端(?:里|中)运行/i.test(positiveDesc);
-		}
-		/** Days per TimeRange (`all` has no cutoff and is handled by the caller). */
-		const TIME_RANGE_DAYS = {
-			day: 1,
-			week: 7,
-			month: 30,
-			quarter: 90,
-			year: 365
-		};
-		/** True when `added` is a date within the last `days` days (inclusive). */
-		function withinDays(added, days) {
-			if (added === void 0 || added === "") return false;
-			const time = Date.parse(added);
-			if (Number.isNaN(time)) return false;
-			const age = Date.now() - time;
-			return age >= 0 && age <= days * 864e5;
-		}
-		/**
-		* Whether a catalog entry IS the market itself. The catalog still carries
-		* it — nothing about the data changes, and the Installed tab still shows it
-		* — this is purely "a store has no reason to sell itself to someone already
-		* standing in it."
-		*/
-		function isMarketItself(plugin) {
-			return plugin.name === "dsh-market" || plugin.npm === "dshmarket";
-		}
-		/**
-		* A single pass that inserts a separator after the character on the left of
-		* every Han ↔ Latin/number boundary. Punctuation is normalized separately
-		* below. Keeping this generic lets `MCP管理`, `管理MCP`, and `OAuth2授权`
-		* behave like their space-separated forms without product-specific aliases.
-		*/
-		const searchScriptBoundary = /(?:\p{Script=Han}(?=[\p{Script=Latin}\p{N}])|[\p{Script=Latin}\p{N}](?=\p{Script=Han}))/gu;
-		/** Normalize package names, human text, and adjacent mixed-script terms alike. */
-		function searchText(value) {
-			return value.normalize("NFKC").toLowerCase().replace(searchScriptBoundary, "$& ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
-		}
-		/**
-		* Normalized catalog fields are immutable for the lifetime of one registry
-		* entry. Keep them with that entry so typing does not repeat unicode
-		* normalization across the whole catalog, while replaced catalogs remain
-		* collectible. The raw query is intentionally not cached: it is normalized
-		* once per call and would otherwise grow the cache on every keystroke.
-		*/
-		const pluginSearchTextCache = /* @__PURE__ */ new WeakMap();
-		function cachedPluginSearchText(plugin, value) {
-			let fields = pluginSearchTextCache.get(plugin);
-			if (fields === void 0) {
-				fields = /* @__PURE__ */ new Map();
-				pluginSearchTextCache.set(plugin, fields);
-			}
-			const hit = fields.get(value);
-			if (hit !== void 0) return hit;
-			const normalized = searchText(value);
-			fields.set(value, normalized);
-			return normalized;
-		}
-		/**
-		* Synonym lookup built from the curated table in search-synonyms.ts: a
-		* normalized term -> the other words that mean the same thing. Built on first
-		* use so it can reuse `searchText` above.
-		*/
-		let synonymIndex = null;
-		function synonymsOf(term) {
-			if (synonymIndex === null) {
-				const index = /* @__PURE__ */ new Map();
-				for (const group of SEARCH_SYNONYM_GROUPS) {
-					const terms = [...new Set(group.terms.map(searchText))].filter(Boolean);
-					const broad = (group.broad ?? []).map(searchText).filter(Boolean);
-					for (const term of terms) {
-						if ([...term].length < 2) continue;
-						const alts = index.get(term) ?? /* @__PURE__ */ new Set();
-						for (const other of [...terms, ...broad]) if (other !== term) alts.add(other);
-						index.set(term, alts);
-					}
-				}
-				synonymIndex = new Map([...index].map(([term, alts]) => [term, [...alts]]));
-			}
-			return synonymIndex.get(term) ?? [];
-		}
-		const hanScript = /\p{Script=Han}/u;
-		/**
-		* Latin synonyms match whole words only (plus a plural "s"), so `git` never
-		* matches "digital" and `qq` never matches inside a longer token. Han words
-		* have no word boundaries and match as substrings.
-		*/
-		function synonymMatcher(alt) {
-			if (hanScript.test(alt)) return (text) => text.includes(alt);
-			const exact = ` ${alt} `;
-			const plural = ` ${alt}s `;
-			return (text) => {
-				const padded = ` ${text} `;
-				return padded.includes(exact) || padded.includes(plural);
-			};
-		}
-		function queryUnits(query, tokens) {
-			const whole = query === "" ? [] : synonymsOf(query);
-			if (whole.length > 0) return [{
-				words: tokens,
-				alts: whole.map(synonymMatcher)
-			}];
-			return tokens.map((token) => ({
-				words: [token],
-				alts: synonymsOf(token).map(synonymMatcher)
-			}));
-		}
-		const WEIGHT_NAME = 700;
-		const WEIGHT_OWNER = 400;
-		const WEIGHT_PREFERRED_DESCRIPTION = 280;
-		const WEIGHT_OTHER_DESCRIPTION = 240;
-		const WEIGHT_CATEGORY = 180;
-		/**
-		* Relevance within one field. Exact matches beat phrase matches, which beat
-		* words scattered through the field; for a multi-word query every word must
-		* occur in the same field. A prefix match is NOT ranked above a phrase match
-		* anywhere else in the field: most catalog names start with `dsh-`, so that
-		* distinction mostly punished the naming convention and overrode the sort
-		* the user picked (#815: `computer-use-vision` with 355 downloads above
-		* `dsh-computer-use` with 3.6k, under "downloads").
-		*
-		* Within a tier, one small tie-breaker (16, so it never lifts a hit into the
-		* next tier): the query as a whole word beats the query buried in a longer
-		* word ("git" in "digital"). Counting repeated mentions was tried and
-		* dropped: it rewards keyword stuffing over popularity.
-		*/
-		function fieldRelevance(plugin, value, query, tokens, weight) {
-			if (!value) return 0;
-			const text = cachedPluginSearchText(plugin, value);
-			if (text === "" || !tokens.every((token) => text.includes(token))) return 0;
-			if (text === query) return weight + 300;
-			const padded = ` ${text} `;
-			const wholeWord = tokens.every((token) => !hanScript.test(token) && padded.includes(` ${token} `));
-			return weight + (text.includes(query) ? 200 : 150) + (wholeWord ? 16 : 0);
-		}
-		/**
-		* Score for a field that only matches through synonyms: every typed unit is
-		* present either literally or as a synonym. Always below the lowest literal
-		* score (180 + 150), so a literal hit anywhere outranks it.
-		*/
-		function synonymFieldRelevance(plugin, value, units, weight) {
-			if (!value) return 0;
-			const text = cachedPluginSearchText(plugin, value);
-			if (text === "") return 0;
-			return units.every((unit) => unit.words.every((word) => text.includes(word)) || unit.alts.some((match) => match(text))) ? Math.floor(weight / 10) : 0;
-		}
-		/**
-		* Search ranking is field-aware rather than a popularity-only filter:
-		* package identities outrank owners, descriptions, and categories. Words found only through the synonym
-		* table (通知 -> 推送) rank below every literal hit. The selected
-		* popularity/date sort remains the tie-breaker between equally relevant
-		* entries.
-		*/
-		function pluginRelevance(plugin, query, tokens, units, lang, categories) {
-			const descriptions = plugin.description ?? {};
-			const preferredLocale = descriptions[lang] ? lang : descriptions.en ? "en" : null;
-			const preferredDescription = descriptions[lang] || descriptions.en;
-			const otherDescriptions = Object.entries(descriptions).filter(([locale, value]) => locale !== preferredLocale && typeof value === "string").map(([, value]) => value);
-			const categoryIds = pluginCategories(plugin);
-			const categoryLabels = categoryIds.flatMap((category) => Object.values(categories?.[category] ?? {}));
-			const best = (scores) => Math.max(0, ...scores);
-			const kinds = [
-				best([fieldRelevance(plugin, plugin.name, query, tokens, WEIGHT_NAME), fieldRelevance(plugin, plugin.npm ?? void 0, query, tokens, WEIGHT_NAME)]),
-				fieldRelevance(plugin, plugin.owner, query, tokens, WEIGHT_OWNER),
-				best([fieldRelevance(plugin, preferredDescription, query, tokens, WEIGHT_PREFERRED_DESCRIPTION), ...otherDescriptions.map((value) => fieldRelevance(plugin, value, query, tokens, WEIGHT_OTHER_DESCRIPTION))]),
-				best([...categoryIds.map((value) => fieldRelevance(plugin, value, query, tokens, WEIGHT_CATEGORY)), ...categoryLabels.map((value) => fieldRelevance(plugin, value, query, tokens, WEIGHT_CATEGORY))])
-			];
-			const literal = Math.max(...kinds);
-			if (literal > 0) return literal;
-			if (!units.some((unit) => unit.alts.length > 0)) return 0;
-			return best([
-				synonymFieldRelevance(plugin, plugin.name, units, WEIGHT_NAME),
-				synonymFieldRelevance(plugin, plugin.npm ?? void 0, units, WEIGHT_NAME),
-				synonymFieldRelevance(plugin, plugin.owner, units, WEIGHT_OWNER),
-				synonymFieldRelevance(plugin, preferredDescription, units, WEIGHT_PREFERRED_DESCRIPTION),
-				...otherDescriptions.map((value) => synonymFieldRelevance(plugin, value, units, WEIGHT_OTHER_DESCRIPTION)),
-				...categoryIds.map((value) => synonymFieldRelevance(plugin, value, units, WEIGHT_CATEGORY)),
-				...categoryLabels.map((value) => synonymFieldRelevance(plugin, value, units, WEIGHT_CATEGORY))
-			]);
-		}
-		/** Compare two already-filtered entries using the user's selected sort. */
-		function comparePlugins(a, b, sort) {
-			const hasDownloads = (p) => typeof p.downloads === "number";
-			if (sort === "downloads-desc") {
-				if (hasDownloads(a) && hasDownloads(b)) return b.downloads - a.downloads;
-				if (hasDownloads(a)) return -1;
-				if (hasDownloads(b)) return 1;
-				return (b.stars ?? -1) - (a.stars ?? -1);
-			}
-			if (sort === "downloads-asc") {
-				if (hasDownloads(a) && hasDownloads(b)) return a.downloads - b.downloads;
-				if (hasDownloads(a)) return -1;
-				if (hasDownloads(b)) return 1;
-				return (a.stars ?? -1) - (b.stars ?? -1);
-			}
-			if (sort === "stars-desc") return (b.stars ?? -1) - (a.stars ?? -1);
-			if (sort === "stars-asc") return (a.stars ?? -1) - (b.stars ?? -1);
-			if (sort === "added-desc") return String(b.added).localeCompare(String(a.added));
-			if (sort === "added-asc") return String(a.added).localeCompare(String(b.added));
-			return 0;
-		}
-		/**
-		* The discover list: category filter, then the published-within window, then
-		* relevance-ranked search across package identity / owner / every localized
-		* description / category ids and labels. With no search, only the selected
-		* sort applies, preserving the existing discover-list behaviour.
-		* Pure — the section renders exactly this.
-		*/
-		function visiblePlugins(plugins, options) {
-			const query = searchText(options.query);
-			const tokens = query.split(" ").filter(Boolean);
-			const units = queryUnits(query, tokens);
-			return plugins.flatMap((plugin, index) => {
-				if (isMarketItself(plugin)) return [];
-				const categories = pluginCategories(plugin);
-				if (options.category !== "all" && !categories.includes(options.category)) return [];
-				if (options.source !== void 0 && options.source !== "all" && (plugin.source?.id ?? "public") !== options.source) return [];
-				if (options.sinceDays !== void 0 && !withinDays(plugin.added, options.sinceDays)) return [];
-				const compatibilityKey = options.compatibleWithHost === true ? hostCompatibilityKey(plugin) : null;
-				if (compatibilityKey !== null && options.hostCompatibility?.[compatibilityKey]?.status === "incompatible") return [];
-				const relevance = query === "" ? 0 : pluginRelevance(plugin, query, tokens, units, options.lang, options.categories);
-				return relevance === 0 && query !== "" ? [] : [{
-					plugin,
-					relevance,
-					index
-				}];
-			}).sort((a, b) => b.relevance - a.relevance || comparePlugins(a.plugin, b.plugin, options.sort) || a.index - b.index).map((row) => row.plugin);
-		}
-		/**
-		* Favorites tab listing: only bookmarked catalog entries, then the usual
-		* search/sort window. Pure — the section renders exactly this.
-		*/
-		function pluginsForFavorites(plugins, favoriteUrls, options) {
-			return visiblePlugins(plugins.filter((plugin) => favoriteUrls.has(plugin.url)), {
-				...options,
-				category: "all"
-			});
 		}
 		/** Bookmarked URLs with no matching catalog entry — delisted or URL changed. */
 		function staleFavoriteUrls(urls, plugins) {
@@ -8376,7 +7886,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		//#region src/client/discovery-scan.ts
 		const BATCH_SIZE = 64;
 		const BATCH_BYTES = 32640;
-		const UNAVAILABLE_RETRY_MS = 3e5;
 		const REQUEST_RETRY_MS = 3e4;
 		const MUTABLE_SOURCE_TTL_MS = 864e5;
 		const REVISION = /^[a-f0-9]{64}$/;
@@ -8470,18 +7979,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const keyBytes = encoder.encode(JSON.stringify(key)).byteLength;
 			return keyBytes + 1 + (hint === void 0 ? 0 : keyBytes + encoder.encode(JSON.stringify(hint)).byteLength + 2);
 		}
-		function requestBody(entries) {
-			const packages = entries.filter((entry) => !entry.key.startsWith("https://")).map((entry) => entry.key);
-			const github = entries.filter((entry) => entry.key.startsWith("https://")).map((entry) => entry.key);
-			const versions = entries.filter((entry) => entry.npmVersion !== void 0).map((entry) => [entry.key, entry.npmVersion]);
-			const revisions = entries.filter((entry) => entry.githubRevision !== void 0).map((entry) => [entry.key, entry.githubRevision]);
-			return {
-				packages,
-				...github.length > 0 ? { entries: github } : {},
-				...versions.length > 0 ? { versions: Object.fromEntries(versions) } : {},
-				...revisions.length > 0 ? { githubRevisions: Object.fromEntries(revisions) } : {}
-			};
-		}
 		function readVerdict(value) {
 			if (value == null || ![
 				"compatible",
@@ -8523,6 +8020,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			gone = false;
 			timer;
 			verdictsChanged = false;
+			compat;
 			constructor(onCatalogGenerationChange) {
 				this.onCatalogGenerationChange = onCatalogGenerationChange;
 			}
@@ -8563,7 +8061,36 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.catalogRefreshUsed = false;
 				this.pending = void 0;
 				this.verdictsChanged = false;
+				this.compat = void 0;
 				this.snapshot = void 0;
+			}
+			/**
+			* Ask the HOST for compat verdicts for a batch of keys. The host owns
+			* compat.json (downloaded from dsh-compat-data, cached) and returns only the
+			* requested keys — the browser no longer downloads the whole ~2.3 MB file.
+			* Keys the host omits remain unknown, exactly as before.
+			*/
+			async loadCompat(keys) {
+				this.compat ??= {
+					loadedAt: 0,
+					hostVersion: null,
+					plugins: Object.create(null)
+				};
+				const missing = keys.filter((key) => !Object.hasOwn(this.compat.plugins, key));
+				if (missing.length === 0) return;
+				const response = await fetch(api("/dsh-market/compat"), {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ keys: missing }),
+					cache: "no-store"
+				});
+				if (!response.ok) throw new Error(`HTTP ${response.status}`);
+				const body = await response.json();
+				if (body?.verdicts === null || typeof body?.verdicts !== "object" || Array.isArray(body.verdicts)) throw new Error("Invalid compatibility data");
+				if (typeof body.hostVersion === "string") this.compat.hostVersion = body.hostVersion;
+				const verdicts = body.verdicts;
+				for (const [key, verdict] of Object.entries(verdicts)) this.compat.plugins[key] = verdict;
+				this.compat.loadedAt = Date.now();
 			}
 			setEnabled(enabled) {
 				if (this.getSnapshot().enabled === enabled) return;
@@ -8585,84 +8112,62 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			}
 			async loadCatalog(reuseCompleted = false) {
 				const request = ++this.catalogRequest;
-				for (let restart = 0; restart <= 1; restart++) {
-					let download = this.catalogDownload;
-					if (download === void 0) {
-						const completed = reuseCompleted ? this.completedCatalog : void 0;
-						this.completedCatalog = void 0;
-						const epoch = this.catalogEpoch;
-						const first = await readCatalogPage(0, void 0, (sources) => {
-							if (request === this.catalogRequest) noteSources(sources);
-						});
-						if (request !== this.catalogRequest) return "superseded";
-						if (first === "gone") {
-							this.setUnavailable();
-							return "gone";
-						}
-						if (first === "expired") throw new Error("the catalog changed while loading");
-						setOrgPolicy(first.policy);
-						const key = completedPageKey(first);
-						if (completed !== void 0 && epoch === this.catalogEpoch && completed.catalog === this.catalog && key !== null && key === completed.key && first.hostVersion === this.hostVersion) {
-							this.completedCatalog = completed;
-							this.update();
-							return "loaded";
-						}
-						download = {
-							first,
-							items: [first.registry.plugins],
-							epoch
-						};
-						this.catalogDownload = download;
-					}
-					const { first, items } = download;
-					const pages = first.pages ?? 1;
-					if (pages > 1 && this.catalog === null) {
-						this.catalogPreview = first.registry;
-						this.update();
-					}
-					const missing = Array.from({ length: pages }, (_, page) => page).filter((page) => items[page] === void 0);
-					let expired = false;
-					for (let offset = 0; offset < missing.length; offset += 3) {
-						const batch = missing.slice(offset, offset + 3);
-						const results = await Promise.allSettled(batch.map((page) => readCatalogPage(page, first.snapshot)));
-						if (request !== this.catalogRequest) return "superseded";
-						for (const [index, result] of results.entries()) {
-							if (result.status === "rejected") continue;
-							if (result.value === "gone") {
-								this.setUnavailable();
-								return "gone";
-							}
-							if (result.value === "expired") {
-								expired = true;
-								continue;
-							}
-							if (result.value.pages !== pages) throw new Error("the catalog page count changed while loading");
-							items[batch[index]] = result.value.registry.plugins;
-						}
-						if (expired) break;
-						const failure = results.find((result) => result.status === "rejected");
-						if (failure?.status === "rejected") throw failure.reason;
-					}
-					if (expired) {
-						this.catalogDownload = void 0;
-						continue;
-					}
-					const host = first.hostVersion;
-					this.catalogDownload = void 0;
-					this.catalogPreview = null;
-					const catalog = {
-						...first.registry,
-						plugins: items.flatMap((items) => items ?? [])
-					};
-					this.setCatalog(catalog, typeof host === "string" || host === null ? host : void 0);
-					const key = completedPageKey(first);
-					if (key !== null && download.epoch === this.catalogEpoch && catalog.count === catalog.plugins.length) this.completedCatalog = {
-						key,
-						catalog
-					};
+				const completed = reuseCompleted ? this.completedCatalog : void 0;
+				this.completedCatalog = void 0;
+				const epoch = this.catalogEpoch;
+				const first = await readCatalogPage(0, void 0, (sources) => {
+					if (request === this.catalogRequest) noteSources(sources);
+				});
+				if (request !== this.catalogRequest) return "superseded";
+				if (first === "gone") {
+					this.setUnavailable();
+					return "gone";
+				}
+				if (first === "expired") throw new Error("the catalog changed while loading");
+				setOrgPolicy(first.policy);
+				const key = completedPageKey(first);
+				if (completed !== void 0 && epoch === this.catalogEpoch && completed.catalog === this.catalog && key !== null && key === completed.key && first.hostVersion === this.hostVersion) {
+					this.completedCatalog = completed;
+					this.update();
 					return "loaded";
 				}
-				throw new Error("the catalog changed while loading");
+				this.catalogDownload = void 0;
+				this.catalogPreview = null;
+				const seen = /* @__PURE__ */ new Set();
+				const merged = [];
+				for (const plugin of [...first.supplement ?? [], ...first.registry.plugins]) {
+					if (seen.has(plugin.url)) continue;
+					seen.add(plugin.url);
+					merged.push(plugin);
+				}
+				const catalog = {
+					...first.registry,
+					plugins: merged
+				};
+				this.setCatalog(catalog, typeof first.hostVersion === "string" || first.hostVersion === null ? first.hostVersion : void 0);
+				if (key !== null && epoch === this.catalogEpoch) this.completedCatalog = {
+					key,
+					catalog
+				};
+				return "loaded";
+			}
+			/**
+			* Add a queried page's entries to the compatibility scan. Called by the
+			* market after each server-side catalog query so the host-requirement badge
+			* resolves for newly loaded rows instead of staying on "loading".
+			*/
+			ensureEntries(plugins) {
+				let changed = false;
+				for (const plugin of plugins) {
+					const described = describeEntry(plugin);
+					if (described === null || this.entries.has(described.key)) continue;
+					const previous = this.entries.get(described.key);
+					this.entries.set(described.key, previous?.fingerprint === described.fingerprint ? previous : described);
+					changed = true;
+				}
+				if (!changed) return;
+				this.markOversizedEntries();
+				this.update();
 			}
 			setCatalog(catalog, hostVersion) {
 				if (catalog.updated !== this.catalog?.updated) this.onCatalogGenerationChange();
@@ -8855,41 +8360,24 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				this.request(batch);
 			}
 			async request(batch) {
-				let responseBody;
-				let requestFailed = false;
 				try {
-					const response = await fetch(api("/dsh-market/discovery-compatibility"), {
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify(requestBody(batch.entries))
-					});
-					if (response.status === 404 && batch.context === this.context) this.setUnavailable();
-					if (!response.ok) throw new Error(`HTTP ${response.status}`);
-					responseBody = await response.json();
-					if (responseBody?.plugins === null || typeof responseBody?.plugins !== "object" || Array.isArray(responseBody.plugins)) throw new Error("Invalid compatibility response");
-				} catch {
-					requestFailed = true;
-				}
+					await this.loadCompat(batch.entries.map((entry) => entry.key));
+				} catch {}
 				if (this.pending === batch) this.pending = void 0;
 				if (batch.context !== this.context) {
 					this.update();
 					return;
 				}
-				const responseHost = responseBody?.hostVersion;
-				if ((typeof responseHost === "string" || responseHost === null) && responseHost !== this.hostVersion) {
-					if (this.hostVersion === void 0) this.hostVersion = responseHost;
-					else {
-						if (this.visibleKeys().length > 0) this.refreshCatalog();
-						requestFailed = true;
-					}
+				const compat = this.compat;
+				if (compat.hostVersion !== null && compat.hostVersion !== this.hostVersion) {
+					this.hostVersion = compat.hostVersion;
+					this.invalidate();
 				}
 				const now = Date.now();
-				let catalogChanged = false;
 				for (const entry of batch.entries) {
 					if (this.entries.get(entry.key) !== entry) continue;
-					const verdict = readVerdict(requestFailed ? void 0 : responseBody?.plugins?.[entry.key]);
-					if (verdict.catalogChanged === true) catalogChanged = true;
-					const retryAt = verdict.basis !== "unavailable" || verdict.catalogChanged === true ? Infinity : now + (verdict.retryAfterMs ?? (requestFailed ? REQUEST_RETRY_MS : UNAVAILABLE_RETRY_MS));
+					const verdict = readVerdict(compat.plugins?.[entry.key]);
+					const retryAt = verdict.basis !== "unavailable" ? Infinity : now + REQUEST_RETRY_MS;
 					this.results.set(entry.key, {
 						entry,
 						verdict,
@@ -8899,7 +8387,6 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 					});
 					this.verdictsChanged = true;
 				}
-				if (catalogChanged && this.visibleKeys().some((key) => this.results.get(key)?.verdict.catalogChanged === true)) this.refreshCatalog();
 				this.update();
 			}
 			refreshCatalog() {
@@ -14017,32 +13504,162 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 		/** derived lists and pagination, download and install. */
 		function useMarketInstall(c) {
 			const { blockedNameSet, blockedNames, cat, catalogPreview, source, compatibleWithHost, data, favSortDir, favSortField, favTimeRange, favoriteUrlSet, favoriteUrls, hostCompatibility, installed, lang, marketGone, nextRecordId, q, qFavorites, qThemes, refreshInstalled, rememberDrainMarker, repoHints, repoIdentities, scrollToTop, setActivationWarnings, setActivations, setBuildsSkipped, setBusyUrl, setCompatibilityNotice, setConfirming, setDoneUrls, setHostIncompatible, setHotNames, setHotUrls, setInstallError, setMigrationConfirm, setOperationsOpen, setRecords, setReplacing, setRollingBack, sortDir, sortField, statusRef, surface, t, tab, themeSortDir, themeSortField, themeTimeRange, timeRange } = c;
-			const discoverCatalog = data ?? catalogPreview;
-			const pluginsAll = (0, react.useMemo)(() => {
-				if (discoverCatalog === null) return [];
-				const query = {
+			const emptyQuery = {
+				plugins: [],
+				total: 0
+			};
+			const [discoverQuery, setDiscoverQuery] = (0, react.useState)(emptyQuery);
+			const [themeQuery, setThemeQuery] = (0, react.useState)(emptyQuery);
+			const [favoriteQuery, setFavoriteQuery] = (0, react.useState)(emptyQuery);
+			const [recentResult, setRecentResult] = (0, react.useState)([]);
+			const serverQuery = (0, react.useCallback)((params, signal) => {
+				const search = new URLSearchParams();
+				for (const [key, value] of Object.entries(params)) search.set(key, String(value));
+				return fetch(api("/dsh-market/catalog-query") + "?" + search.toString(), { signal }).then((res) => {
+					if (!res.ok) throw new Error(`HTTP ${res.status}`);
+					return res.json();
+				});
+			}, []);
+			const discoverResetDeps = [
+				q,
+				cat,
+				source,
+				sortField,
+				sortDir,
+				timeRange
+			];
+			const themeResetDeps = [
+				qThemes,
+				themeSortField,
+				themeSortDir,
+				themeTimeRange
+			];
+			const favResetDeps = [
+				qFavorites,
+				favSortField,
+				favSortDir,
+				favTimeRange
+			];
+			const { currentPage, totalPages, pageSize, goToPage, changePageSize } = usePagination(discoverQuery.total, discoverResetDeps, scrollToTop);
+			const discoverMore = useShownCount(discoverQuery.total, discoverResetDeps, 24);
+			const themePagination = usePagination(themeQuery.total, themeResetDeps, scrollToTop);
+			const themeMore = useShownCount(themeQuery.total, themeResetDeps, 24);
+			const favoritePagination = usePagination(favoriteQuery.total, favResetDeps, scrollToTop);
+			const favoriteMore = useShownCount(favoriteQuery.total, favResetDeps, 24);
+			const discoverPage = surface === "plugins" ? 0 : currentPage - 1;
+			const discoverSize = surface === "plugins" ? Math.max(24, discoverMore.shown) : pageSize;
+			(0, react.useEffect)(() => {
+				if (data === null) return;
+				const ctl = new AbortController();
+				serverQuery({
+					view: "discover",
+					q,
+					lang,
 					category: cat,
 					source,
-					query: q,
-					lang,
-					categories: discoverCatalog.categories,
 					sort: `${sortField}-${sortDir}`,
-					sinceDays: timeRange === "all" ? void 0 : TIME_RANGE_DAYS[timeRange]
-				};
-				return visiblePlugins(discoverCatalog.plugins, {
-					...query,
-					compatibleWithHost: false
-				});
+					since: timeRange,
+					page: discoverPage,
+					pageSize: discoverSize
+				}, ctl.signal).then((res) => {
+					discoveryScan.ensureEntries(res.plugins);
+					setDiscoverQuery(res);
+				}).catch(() => {});
+				return () => ctl.abort();
 			}, [
-				discoverCatalog,
+				data,
 				q,
 				cat,
 				source,
 				lang,
 				sortField,
 				sortDir,
-				timeRange
+				timeRange,
+				discoverPage,
+				discoverSize,
+				serverQuery
 			]);
+			const themePage = surface === "plugins" ? 0 : themePagination.currentPage - 1;
+			const themeSize = surface === "plugins" ? Math.max(24, themeMore.shown) : themePagination.pageSize;
+			(0, react.useEffect)(() => {
+				if (data === null) return;
+				const ctl = new AbortController();
+				serverQuery({
+					view: "theme",
+					q: qThemes,
+					lang,
+					sort: `${themeSortField}-${themeSortDir}`,
+					since: themeTimeRange,
+					page: themePage,
+					pageSize: themeSize
+				}, ctl.signal).then((res) => {
+					discoveryScan.ensureEntries(res.plugins);
+					setThemeQuery(res);
+				}).catch(() => {});
+				return () => ctl.abort();
+			}, [
+				data,
+				qThemes,
+				lang,
+				themeSortField,
+				themeSortDir,
+				themeTimeRange,
+				themePage,
+				themeSize,
+				serverQuery
+			]);
+			const favPage = surface === "plugins" ? 0 : favoritePagination.currentPage - 1;
+			const favSize = surface === "plugins" ? Math.max(24, favoriteMore.shown) : favoritePagination.pageSize;
+			(0, react.useEffect)(() => {
+				if (data === null) return;
+				const ctl = new AbortController();
+				serverQuery({
+					view: "favorites",
+					q: qFavorites,
+					lang,
+					sort: `${favSortField}-${favSortDir}`,
+					since: favTimeRange,
+					urls: [...favoriteUrlSet].join("\0"),
+					page: favPage,
+					pageSize: Math.min(96, favSize)
+				}, ctl.signal).then((res) => {
+					discoveryScan.ensureEntries(res.plugins);
+					setFavoriteQuery(res);
+				}).catch(() => {});
+				return () => ctl.abort();
+			}, [
+				data,
+				qFavorites,
+				lang,
+				favSortField,
+				favSortDir,
+				favTimeRange,
+				favoriteUrlSet,
+				favPage,
+				favSize,
+				serverQuery
+			]);
+			(0, react.useEffect)(() => {
+				if (data === null) return;
+				const ctl = new AbortController();
+				serverQuery({
+					view: "recent",
+					lang,
+					sort: "downloads-desc",
+					since: "all",
+					page: 0,
+					pageSize: 96
+				}, ctl.signal).then((res) => {
+					discoveryScan.ensureEntries(res.plugins);
+					setRecentResult(res.plugins);
+				}).catch(() => {});
+				return () => ctl.abort();
+			}, [
+				data,
+				lang,
+				serverQuery
+			]);
+			const pluginsAll = (data ?? catalogPreview) === null ? [] : discoverQuery.plugins;
 			const pluginBlocked = (plugin) => blockedNameSet.size > 0 && blockAliases(plugin, matchInstalledName(plugin, installed, repoIdentities, data?.plugins, repoHints)).some((name) => blockedNameSet.has(name));
 			const installedBlocked = (0, react.useMemo)(() => {
 				const compute = (name) => {
@@ -14078,13 +13695,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				repoHints
 			]);
 			const policy = useOrgPolicy();
-			const recentlyAdded = (0, react.useMemo)(() => data === null || tab !== "discover" || q.trim() !== "" || cat !== "all" || source !== "all" || timeRange !== "all" || sortField !== "downloads" || sortDir !== "desc" ? [] : withSponsoredFirst(data.plugins, visiblePlugins(data.plugins, {
-				category: "all",
-				query: "",
-				lang,
-				sort: "downloads-desc",
-				sinceDays: 7
-			}).filter((plugin) => !pluginBlocked(plugin)), (plugin) => !pluginBlocked(plugin)), [
+			const recentlyAdded = (0, react.useMemo)(() => data === null || tab !== "discover" || q.trim() !== "" || cat !== "all" || source !== "all" || timeRange !== "all" || sortField !== "downloads" || sortDir !== "desc" ? [] : withSponsoredFirst(data.plugins, recentResult.filter((plugin) => !pluginBlocked(plugin)), (plugin) => !pluginBlocked(plugin)), [
 				data,
 				tab,
 				q,
@@ -14098,7 +13709,8 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				installed,
 				repoIdentities,
 				repoHints,
-				policy.sponsors
+				policy.sponsors,
+				recentResult
 			]);
 			const [recentCollapsed, setRecentCollapsed] = (0, react.useState)(() => readRecentFlag(RECENT_COLLAPSED_KEY));
 			const [recentHidden, setRecentHidden] = (0, react.useState)(() => readRecentFlag(RECENT_HIDDEN_KEY));
@@ -14117,17 +13729,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				setRecentCollapsed(false);
 				writeRecentFlag(RECENT_COLLAPSED_KEY, false);
 			}, []);
-			const discoverResetDeps = [
-				q,
-				cat,
-				source,
-				sortField,
-				sortDir,
-				timeRange
-			];
-			const { currentPage, totalPages, pageSize, goToPage, changePageSize } = usePagination(pluginsUnblocked.length, discoverResetDeps, scrollToTop);
-			const discoverMore = useShownCount(pluginsUnblocked.length, discoverResetDeps, 24);
-			const basePage = surface === "plugins" ? pluginsUnblocked.slice(0, discoverMore.shown) : pluginsUnblocked.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+			const basePage = pluginsUnblocked;
 			const baseRecent = recentlyAdded.slice(0, 8);
 			const hostVerdict = (plugin) => {
 				const key = hostCompatibilityKey(plugin);
@@ -14138,21 +13740,7 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 			const recentPlugins = baseRecent.filter(compatible);
 			const hasRecent = recentPlugins.length > 0;
 			const discoverCandidates = [.../* @__PURE__ */ new Set([...basePage, ...!recentHidden && !recentCollapsed ? baseRecent : []])];
-			const themePluginsAll = (0, react.useMemo)(() => data === null ? [] : visiblePlugins(data.plugins, {
-				category: "theme",
-				query: qThemes,
-				lang,
-				categories: data.categories,
-				sort: `${themeSortField}-${themeSortDir}`,
-				sinceDays: themeTimeRange === "all" ? void 0 : TIME_RANGE_DAYS[themeTimeRange]
-			}), [
-				data,
-				qThemes,
-				lang,
-				themeSortField,
-				themeSortDir,
-				themeTimeRange
-			]);
+			const themePluginsAll = data === null ? [] : themeQuery.plugins;
 			const themePlugins = (0, react.useMemo)(() => themePluginsAll.filter((plugin) => !pluginBlocked(plugin)), [
 				themePluginsAll,
 				blockedNameSet,
@@ -14179,48 +13767,16 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 				data,
 				repoHints
 			]);
-			const themePagination = usePagination(themePlugins.length, [
-				qThemes,
-				themeSortField,
-				themeSortDir,
-				themeTimeRange
-			], scrollToTop);
-			const themeMore = useShownCount(themePlugins.length, [
-				qThemes,
-				themeSortField,
-				themeSortDir,
-				themeTimeRange
-			], 24);
-			const themePagePlugins = surface === "plugins" ? themePlugins.slice(0, themeMore.shown) : themePlugins.slice((themePagination.currentPage - 1) * themePagination.pageSize, themePagination.currentPage * themePagination.pageSize);
-			const favoriteListed = (0, react.useMemo)(() => data === null ? [] : pluginsForFavorites(data.plugins, favoriteUrlSet, {
-				query: qFavorites,
-				lang,
-				categories: data.categories,
-				sort: `${favSortField}-${favSortDir}`,
-				sinceDays: favTimeRange === "all" ? void 0 : TIME_RANGE_DAYS[favTimeRange]
-			}), [
-				data,
-				qFavorites,
-				lang,
-				favoriteUrlSet,
-				favSortField,
-				favSortDir,
-				favTimeRange
-			]);
+			const themePagePlugins = themePlugins;
+			const favoriteListed = data === null ? [] : favoriteQuery.plugins;
 			const favoritePlugins = (0, react.useMemo)(() => favoriteListed.filter((p) => !pluginCategories(p).includes("theme")), [favoriteListed]);
 			const favoriteThemes = (0, react.useMemo)(() => favoriteListed.filter((p) => pluginCategories(p).includes("theme")), [favoriteListed]);
-			const favResetDeps = [
-				qFavorites,
-				favSortField,
-				favSortDir,
-				favTimeRange
-			];
-			const favoritePluginPagination = usePagination(favoritePlugins.length, favResetDeps, scrollToTop);
-			const favoriteThemePagination = usePagination(favoriteThemes.length, favResetDeps, scrollToTop);
-			const favoritePluginMore = useShownCount(favoritePlugins.length, favResetDeps, 24);
-			const favoriteThemeMore = useShownCount(favoriteThemes.length, favResetDeps, 24);
-			const favoritePagePlugins = surface === "plugins" ? favoritePlugins.slice(0, favoritePluginMore.shown) : favoritePlugins.slice((favoritePluginPagination.currentPage - 1) * favoritePluginPagination.pageSize, favoritePluginPagination.currentPage * favoritePluginPagination.pageSize);
-			const favoritePageThemes = surface === "plugins" ? favoriteThemes.slice(0, favoriteThemeMore.shown) : favoriteThemes.slice((favoriteThemePagination.currentPage - 1) * favoriteThemePagination.pageSize, favoriteThemePagination.currentPage * favoriteThemePagination.pageSize);
+			const favoritePluginPagination = favoritePagination;
+			const favoriteThemePagination = favoritePagination;
+			const favoritePluginMore = favoriteMore;
+			const favoriteThemeMore = favoriteMore;
+			const favoritePagePlugins = favoritePlugins;
+			const favoritePageThemes = favoriteThemes;
 			const installedHostPackages = (0, react.useMemo)(() => [...new Set(Object.entries(installed).flatMap(([name, spec]) => {
 				const entry = data === null ? void 0 : catalogEntryForInstalled(data.plugins, name, String(spec), repoIdentities[name], repoHints[name]);
 				if (entry === void 0) return [];
@@ -24055,7 +23611,11 @@ window.__ModuleLoader__.load({ id: "dshmarket", factory: (require) => {
 															children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(IconClock, { size: 12 }), held.label]
 														})
 													});
-												})() : localDev ? null : status?.unreleasedCommit != null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												})() : localDev ? status?.upstreamNewer !== void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+													className: Market_module_css_default.metaTag,
+													title: t("upstreamNewerHint"),
+													children: t("upstreamNewerAvailable").replace("{0}", status.upstreamNewer)
+												}) : null : status?.unreleasedCommit != null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 													className: Market_module_css_default.metaTag,
 													title: t("unreleasedCommitsHint"),
 													children: t("unreleasedCommits").replace("{0}", displayLatest(status.unreleasedCommit))
