@@ -4,11 +4,12 @@
  * functions of the directory contents; no processes, no network.
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { JSON_SCHEMA, load } from 'js-yaml'
+import { writeFileAtomicSync } from './atomic-write.ts'
 import { findDshInstallDir } from './dsh-install.ts'
 import { resolveDshHome } from './home-paths.ts'
 import { catalogRepoKey, githubRemoteIdentities, githubRepoIdentities, hostedRepoKey, isGenerationLink, isGitHostedSpec, lookupRepoFromUrl, repoOfTarget } from './sources.ts'
@@ -43,10 +44,9 @@ export function profileDir(profile: string, explicitDir?: string): string {
 }
 
 /**
- * The in-box bundles dsh's profile templates install themselves — the ONLY
- * names the market hides from the installed list. Community plugins may
- * legitimately publish under the official scope (#28), so a whole-scope
- * filter would make them invisible and fail install validation.
+ * The in-box bundles dsh's profile templates install themselves. Community
+ * plugins may legitimately publish under the official scope (#28), so a
+ * whole-scope filter would make them invisible and fail install validation.
  * (Diagnosis and fix proposed in #28 by @Lograthmic.)
  */
 export const INBOX_BUNDLES = new Set([
@@ -57,6 +57,35 @@ export const INBOX_BUNDLES = new Set([
   '@deepseek-ai/dsh-sdk-app',
 ])
 
+/**
+ * DSH Desktop's own built-in plugins live in the profile as local `link:` /
+ * `file:` dependencies into the app's resources. They ship with the desktop
+ * app, not with the user's plugin list, and the market cannot update, disable
+ * or uninstall them (#1761).
+ *
+ * Match exact package names, never a `dsh-tauri-*` prefix: real community
+ * plugins such as `dsh-tauri-monitor` and `dsh-tauri-turnrewind` share that
+ * prefix. Requiring a local spec also keeps a same-named package installed
+ * from npm or GitHub visible.
+ */
+const DESKTOP_BUILTIN_PLUGINS = new Set([
+  'dsh-tauri',
+  'dsh-tauri-archive',
+  'dsh-tauri-bundle',
+  'dsh-tauri-config',
+  'dsh-tauri-extension',
+  'dsh-tauri-model',
+  'dsh-tauri-notification',
+  'dsh-tauri-remote',
+  'dsh-tauri-ui',
+])
+
+export function isDesktopBuiltinPlugin(name: string, spec: string | undefined): boolean {
+  return DESKTOP_BUILTIN_PLUGINS.has(name)
+    && spec !== undefined
+    && /^(?:link|file):/i.test(spec)
+}
+
 /** Community dependencies of the profile (in-box bundles filtered out). */
 export function readInstalled(profile: string, explicitDir?: string): Record<string, string> {
   try {
@@ -65,7 +94,7 @@ export function readInstalled(profile: string, explicitDir?: string): Record<str
     }
     const installed: Record<string, string> = {}
     for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
-      if (!INBOX_BUNDLES.has(name)) installed[name] = spec
+      if (!INBOX_BUNDLES.has(name) && !isDesktopBuiltinPlugin(name, spec)) installed[name] = spec
     }
     return installed
   } catch {
@@ -1415,9 +1444,7 @@ export function readProfileBundles(profileDirectory: string): string[] {
  * other writer in this repo serializes the manifest.
  */
 function writeManifestAtomic(manifestPath: string, manifest: unknown): void {
-  const temp = `${manifestPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  writeFileSync(temp, `${JSON.stringify(manifest, null, 2)}\n`)
-  renameSync(temp, manifestPath)
+  writeFileAtomicSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
 /**

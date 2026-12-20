@@ -26,7 +26,7 @@ import {
   catalogConfig, entryAllowed, MAX_USER_CATALOGS, parseCatalogInput, probeCatalog, setUserCatalogs, userCatalogId, type SourceInfo,
 } from './catalogs.ts'
 import { clientPolicy, getPolicy, pinnedVersion, type Policy } from './policy.ts'
-import { setNpmrcProfileDir } from './npmrc.ts'
+import { registryFor, setNpmrcProfileDir } from './npmrc.ts'
 import { BundleError, extractBundle, isInsideOfflineRoot, MAX_BUNDLE_BYTES, type ExtractedBundle } from './offline.ts'
 import { settingsNamespaceState } from './settings.ts'
 import {
@@ -35,8 +35,8 @@ import {
   mountClientOnlyDeps, purgeMarketState, readMarketState, recordInstalled, recordUpdated, writeMarketState,
   type BrokenReason, type MarketState,
 } from './hot.ts'
-import { createGroup, deleteGroup, removeFromGroups, renameGroup, setGroupMembers } from './groups.ts'
-import { dshHostInfo, findDshInstallDir } from './dsh-install.ts'
+import { createGroup, deleteGroup, moveGroup, removeFromGroups, renameGroup, setGroupMembers } from './groups.ts'
+import { dshHostInfo, findDshInstallDir, hostBundledOptionalBundles } from './dsh-install.ts'
 import { catalogReleaseManifest, deriveHostCompatibility, DiscoveryManifestIndex, findCompatibleVersion, githubCompatibilityRevision, manifestFacts, type HostCompatibility } from './discovery-compatibility.ts'
 import { configurePersistentLog, exportLogs, logEvent, readPersistentLog } from './log.ts'
 import { marketFetch } from './net.ts'
@@ -54,7 +54,7 @@ import {
   hasUnsettledPackageRun, loadHostProfileLock, PendingCheckoutLinks, withIdleProfile,
   type CheckoutRecoveryEntry, type CheckoutRecoveryStatus, type PendingCheckoutLink,
 } from './pending-checkout-links.ts'
-import { addProfileBundle, bundleExpressionRowIds, bundleGroupGateRowIds, bundleOptOutRowIds, bundlePatchInsertedIds, bundlesDroppedFromProfile, declareProfileDependency, dropFromManifest, dropReleaseAgeExcludes, generationManagedNames, hasLoadableEntry, holdsNativeAddon, INBOX_BUNDLES, isDshProfileName, profileDir, readDependencyOwners, readGitResolutionCommit, readInstalled, readInstalledManifest, readInstalledPackageName, readInstalledRepoEvidence, readInstalledVersion, readLockCommits, readProfileBundles, readProfileManifestSnapshot, removeProfileBundle, parsePatchRows, restoreProfileManifest, restoreRemovedProfileBundle, setAllowBuilds, shippedInsertedRowIds, type ProfileManifestSnapshot } from './profile.ts'
+import { addProfileBundle, bundleExpressionRowIds, bundleGroupGateRowIds, bundleOptOutRowIds, bundlePatchInsertedIds, bundlesDroppedFromProfile, declareProfileDependency, dropFromManifest, dropReleaseAgeExcludes, generationManagedNames, hasLoadableEntry, holdsNativeAddon, INBOX_BUNDLES, isDesktopBuiltinPlugin, isDshProfileName, profileDir, readDependencyOwners, readGitResolutionCommit, readInstalled, readInstalledManifest, readInstalledPackageName, readInstalledRepoEvidence, readInstalledVersion, readLockCommits, readManifestDeps, readProfileBundles, readProfileManifestSnapshot, removeProfileBundle, parsePatchRows, restoreProfileManifest, restoreRemovedProfileBundle, setAllowBuilds, shippedInsertedRowIds, type ProfileManifestSnapshot } from './profile.ts'
 import { assessProfile, classifyPeer, introducedDuplicateNames, introducedRisks, type CompatibilityRisk } from './compatibility.ts'
 import { runningAgentIds, type AgentsLookup } from './agents.ts'
 import { DrainCoordinator, DrainNoop, DrainRefusal, type DrainExecutionResult, type DrainIntent, type DrainMutationGate } from './drain.ts'
@@ -72,7 +72,7 @@ import { checkoutSourceExists, detachCheckoutLink, failureDetail, groupConflicts
 import { classifyPnpmFailure } from './pnpm-compat.ts'
 import { asChannel, CHANNELS, DIST_TAG, resolveChannel, type Channel } from './channels.ts'
 import {
-  asRegion, githubProxyByPolicy, githubProxyManaged, normalizeGithubProxy, REGIONS, routesFor, setActiveRegion,
+  activeRegion, asRegion, githubProxyByPolicy, githubProxyManaged, normalizeGithubProxy, REGIONS, routesFor, setActiveRegion,
   setCustomGithubProxy, type Region,
 } from './regions.ts'
 import { resolveRegion } from './region-probe.ts'
@@ -130,6 +130,46 @@ export type { LoaderEntry } from './themes.ts'
 export type { UpdateStatus } from './updates.ts'
 
 const DISCOVERY_RETRY_MS = 30_000
+
+/** An exact published release, the only shape the gate can pin. */
+const EXACT_RELEASE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+/**
+ * A dist-tag name: a word, never a version and never a range.
+ *
+ * `next`, `beta`, `canary` are tags a package publishes; `^0.3.0`, `*` and
+ * `1.x` are ranges that name no release at all. Only the first shape is worth
+ * asking the registry about (#1404).
+ */
+const DIST_TAG_NAME = /^[a-z][a-z0-9._-]*$/iu
+
+/**
+ * Resolve a dist-tag to the exact release it names.
+ *
+ * `GET /<pkg>/<tag>` answers with that tag's manifest, so this costs one small
+ * request and no packument. A tag the package does not publish is a 404, and
+ * every failure — 404, timeout, an answer without a usable version — collapses
+ * to null: the caller then refuses the request rather than installing
+ * `latest`, which is the whole point of #1436.
+ *
+ * The registry is the one `.npmrc` routes this package to, so a private scope
+ * resolves on the registry its users actually install from.
+ */
+async function resolveDistTag(npmName: string, tag: string): Promise<string | null> {
+  const registry = registryFor(npmName, routesFor(activeRegion()).npmRegistry)
+  try {
+    const response = await marketFetch(`${registry}/${encodeURIComponent(npmName)}/${encodeURIComponent(tag)}`, {
+      signal: AbortSignal.timeout(8000),
+      headers: { accept: 'application/json', 'user-agent': 'dsh-market' },
+    })
+    if (!response.ok) return null
+    const body = (await response.json()) as { version?: unknown }
+    const version = typeof body.version === 'string' ? body.version : null
+    return version !== null && EXACT_RELEASE.test(version) ? version : null
+  } catch {
+    return null
+  }
+}
 
 type DiscoveryVerdict = HostCompatibility & { retryAfterMs?: number; catalogChanged?: true }
 type DiscoveryPlugin = RegistryPlugin & { compatibilityRevision?: string }
@@ -953,6 +993,11 @@ export function mountMarketRoutes(
   // composed, which is only ever a default.
   if (marketState.channel !== undefined) config.channel = marketState.channel
   const activeChannel = (): Channel => resolveChannel(config.channel, marketVersion())
+  const selfBundledByHost = (): boolean => {
+    const bundled = hostBundledOptionalBundles(dshHostInfo()?.directory ?? null)
+    for (const name of SELF_NAMES) if (bundled.has(name)) return true
+    return false
+  }
   // The card-saved build environment (issue #336) outranks the composition,
   // the same way a hand-picked channel does. `composedBuildEnv` is kept so
   // clearing the card can inherit the composition again without a restart;
@@ -3747,8 +3792,10 @@ export function mountMarketRoutes(
       if (Object.keys(installed).length === 0) return { updates: {} }
       const { channelFor, onlineSourceFor, catalogNpmByRepo, releaseSources, sourceMigrationFor, lookupFailed } = await updateCheckInputs()
       const runtime = dshHostInfo()
+      const selfBundled = selfBundledByHost()
       const checked = await checkUpdates(config.profile, force, activeProfileDir, channelFor, onlineSourceFor, catalogNpmByRepo, {
         holdYoungReleases: config.desktopHost === true, releaseSources,
+        ...(selfBundled ? { hostBundledSelf: { runningVersion: marketVersion() } } : {}),
         ...(runtime?.version == null ? {} : { hostCompatibility: {
           version: runtime.version,
           packages: corePackageNames(runtime.directory ?? null),
@@ -5463,6 +5510,7 @@ export function mountMarketRoutes(
         // Keep the in-memory snapshot aligned with disk in case startup repair
         // (#1417) or another writer cleared a broken-plugin entry after boot.
         marketState.brokenPlugins = freshState.brokenPlugins
+        const manifestDeps = readManifestDeps(config.profile, activeProfileDir)
         sendJson(response, 200, {
           profile: config.profile,
           installed,
@@ -5494,7 +5542,7 @@ export function mountMarketRoutes(
           // for another restart.
           brokenPlugins: freshState.brokenPlugins ?? {},
           patchForced: patchFlags.forced,
-          bundles: readProfileBundles(activeProfileDir).filter(name => !INBOX_BUNDLES.has(name)),
+          bundles: profileBundles.filter(name => !INBOX_BUNDLES.has(name) && !isDesktopBuiltinPlugin(name, manifestDeps[name])),
           // Only packages with a finding appear, so a healthy profile sends
           // nothing and the row renders nothing.
           configNamespaces: configNamespaces.length > 0 ? configNamespaces : undefined,
@@ -6607,6 +6655,7 @@ export function mountMarketRoutes(
             action?: unknown
             name?: unknown
             newName?: unknown
+            direction?: unknown
             members?: unknown
             enabled?: unknown
           }>(request, response)
@@ -6614,7 +6663,7 @@ export function mountMarketRoutes(
           const body = read.value
           const action = typeof body.action === 'string' ? body.action : ''
           const known = action === 'create' || action === 'rename' || action === 'delete'
-            || action === 'set-members' || action === 'toggle'
+            || action === 'move' || action === 'set-members' || action === 'toggle'
           if (!known) {
             sendJson(response, 400, { ok: false, error: 'unknown group action' })
             return
@@ -6681,6 +6730,7 @@ export function mountMarketRoutes(
               const result = action === 'create' ? createGroup(state, body.name)
                 : action === 'rename' ? renameGroup(state, body.name, body.newName)
                 : action === 'delete' ? deleteGroup(state, body.name)
+                : action === 'move' ? moveGroup(state, body.name, body.direction)
                 : setGroupMembers(state, body.name, body.members, installed, themeNames)
               ok = result.ok
               error = result.error
@@ -6847,7 +6897,8 @@ export function mountMarketRoutes(
           // Same door, one notch wider for the desktop proxy (#903): the
           // card hides a remove button that could only ever answer 403.
           selfUninstallReachable: selfUninstallReachableFrom(request),
-          selfManaged: installed.dshmarket !== undefined || installed['dsh-market'] !== undefined,
+          selfManaged: !selfBundledByHost() && (installed.dshmarket !== undefined || installed['dsh-market'] !== undefined),
+          selfHostBundled: selfBundledByHost(),
           // Whether POST /dsh-market/reload-self can swap a newer build of the
           // market in without restarting DSH. The page that has just loaded a
           // newer client than this server reads it to choose between "reload
@@ -7436,6 +7487,13 @@ export function mountMarketRoutes(
             if (SELF_NAMES.has(name) && !policy.selfUpdate) {
               logEvent('warn', 'update-rejected', `${name}: self-update disabled by policy`)
               sendJson(response, 403, { error: '你的组织已关闭插件市场自更新 / your organization has disabled plugin market self-updates' })
+              return
+            }
+            if (SELF_NAMES.has(name) && selfBundledByHost()) {
+              logEvent('info', 'update-rejected', `${name}: bundled in host installation (dsh.optionalBundles)`)
+              sendJson(response, 400, {
+                error: '当前插件市场由桌面端安装包内置，升级桌面端时会一起更新；即使装进 profile 也会在下次启动时被移除，所以没有改动。 / This market is bundled with the desktop app and updates with it; a copy installed into the profile would be removed on next launch, so nothing was changed.',
+              })
               return
             }
             if (policy.allow !== null && policy.allow.length === 0) {
@@ -9477,6 +9535,12 @@ export function mountMarketRoutes(
               sendJson(response, 400, { error: 'self-uninstall requires an explicit confirmation' })
               return
             }
+            if (selfBundledByHost()) {
+              sendJson(response, 400, {
+                error: '当前插件市场由桌面端安装包内置，不能从 profile 卸载；请在桌面端的插件设置里关闭它。 / This market is bundled with the desktop app and cannot be removed from the profile; turn it off in the desktop app plugin settings.',
+              })
+              return
+            }
             const installed = readInstalled(config.profile, activeProfileDir)
             const selfName = ['dshmarket', 'dsh-market'].find(candidate => installed[candidate] !== undefined)
             if (selfName === undefined) {
@@ -10411,10 +10475,48 @@ export function mountMarketRoutes(
               sendJson(response, 403, { error: '你的组织不允许安装这个插件 / your organization does not allow installing this plugin' })
               return
             }
+            if (((typeof entry.npm === 'string' && SELF_NAMES.has(entry.npm)) || SELF_NAMES.has(entry.name)) && selfBundledByHost()) {
+              logEvent('info', 'install-rejected', `${entry.name}: bundled in host installation (dsh.optionalBundles)`)
+              sendJson(response, 400, {
+                error: '当前插件市场由桌面端安装包内置，升级桌面端时会一起更新；即使装进 profile 也会在下次启动时被移除，所以没有改动。 / This market is bundled with the desktop app and updates with it; a copy installed into the profile would be removed on next launch, so nothing was changed.',
+              })
+              return
+            }
             // The organization fixed this package's version: that exact release
             // installs, whatever the page asked for.
             const orgPin = typeof entry.npm === 'string' ? pinnedVersion(entry.npm) : undefined
             if (orgPin !== undefined) requestedVersion = orgPin
+            // A caller that named a version must not silently get `latest`.
+            // `body.version` only survives the pattern above when it is an
+            // exact release; a dist-tag (`next`), a range (`^0.3.0`) or a
+            // wildcard falls out as null and the install then resolves the
+            // package name on its own. That is the worst of the three possible
+            // answers: the page said prerelease, the profile records `latest`,
+            // and nothing anywhere says the request was not honoured (#1404).
+            // The organization pin above is the one legitimate override, so
+            // the refusal sits after it and only fires when nothing else
+            // supplied a version.
+            if (requestedVersion === null && typeof body.version === 'string' && body.version.trim() !== '') {
+              const wanted = body.version.trim()
+              // Not an exact release: either a dist-tag the registry can
+              // resolve, or something that names no release at all. A tag is
+              // resolved here and from then on treated as the exact version it
+              // named, so it goes through the same compatibility gate below
+              // (#1404). Anything else is refused — never quietly installed as
+              // `latest` (#1436).
+              const resolved = DIST_TAG_NAME.test(wanted) && typeof entry.npm === 'string' && entry.npm !== ''
+                ? await resolveDistTag(entry.npm, wanted)
+                : null
+              if (resolved === null) {
+                logEvent('warn', 'install-rejected', `version is not an exact release or a known dist-tag: ${wanted.slice(0, 60)}`)
+                sendJson(response, 400, {
+                  error: 'version must be an exact release such as 1.2.3 or 1.2.3-rc.1, or a dist-tag this package publishes such as next / version 必须是精确版本，或该包确实发布的 dist-tag',
+                })
+                return
+              }
+              logEvent('info', 'install', `${entry.name}: dist-tag ${wanted} resolves to ${resolved}`)
+              requestedVersion = resolved
+            }
             const plainTarget = installTargetFor(entry)
             if (plainTarget === null) {
               sendJson(response, 400, { error: 'unsupported source url' })
@@ -10444,7 +10546,9 @@ export function mountMarketRoutes(
               : registryLatest !== null && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(registryLatest)
                 ? `${plainTarget}@${registryLatest}`
                 : plainTarget
-            if (pinnedTarget !== plainTarget) {
+            if (requestedVersion !== null && pinnedTarget !== plainTarget) {
+              logEvent('info', 'install', `${entry.name}: selected ${pinnedTarget}`)
+            } else if (pinnedTarget !== plainTarget) {
               logEvent('info', 'install', `${entry.name}: pinned to the registry's latest, ${registryLatest}, so pnpm's fresh-release hold cannot substitute an older version silently`)
             } else if (requestedVersion === null && NPM_NAME_RE.test(plainTarget)) {
               // The bare name goes to pnpm, whose release-age hold may pick an older mature version than
@@ -10645,7 +10749,9 @@ export function mountMarketRoutes(
             // Two ways a pinned add can fail that a bare add would not, and
             // both go back to the bare name once, with the reason logged.
             // Any other failure keeps its own diagnosis.
-            if (pinned && (result.exitCode !== 0 || result.timedOut) && !result.cancelled) {
+            // A bare-name retry can install a different version. Only the automatic
+            // latest selection may fall back, never a requested tag, release or policy pin.
+            if (requestedVersion === null && pinned && (result.exitCode !== 0 || result.timedOut) && !result.cancelled) {
               const failure = classifyPnpmFailure(`${result.stderr}\n${result.stdout}`, result.exitCode)
               const aboutThisPackage = failure?.pkg === undefined || failure.pkg === plainTarget
               // The profile's minimumReleaseAge, set on purpose, holds the

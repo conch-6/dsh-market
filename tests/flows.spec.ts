@@ -861,6 +861,7 @@ vi.mock('../src/verify.ts', async (importOriginal) => ({
 
 // ---------------------------------------------------------------- testbed
 import { marketVersion, mountMarketRoutes } from '../src/routes.ts'
+import { setLauncherInstallAnchorSource } from '../src/dsh-install.ts'
 import { RELEASE_AGE_OVERRIDE } from '../src/install.ts'
 import { activeReleaseBlockers } from '../src/release-blockers.ts'
 import { resolveChannel } from '../src/channels.ts'
@@ -1394,6 +1395,143 @@ describe('host-provided profile and package-operation seams', () => {
     const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
     expect(result.status).toBe(409)
     expect(result.json).toMatchObject({ ok: false, busy: true })
+  })
+
+  it('refuses a version that is not an exact release instead of quietly installing latest (#1404)', async () => {
+    // `next`, `^0.3.0` and `*` all fail the exact-release pattern. Falling back
+    // to `latest` there is silent and wrong: the caller asked for a prerelease
+    // and would get a stable release recorded in the profile, with a 200.
+    for (const version of ['next', '^0.3.0', '*', '1.x']) {
+      const refused = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version })
+      expect(refused.status, version).toBe(400)
+      expect(String(refused.json.error), version).toContain('exact release')
+    }
+  })
+
+  it('resolves a dist-tag to the exact release it names before installing (#1404)', async () => {
+    // The other half of #1436: a name like `next` is a real thing to ask for,
+    // and the registry answers `/<pkg>/<tag>` with that tag's manifest. The
+    // resolved release is then pinned exactly as if the caller had typed it.
+    // latest is 1.0.0 while the `next` tag points at 1.2.0: a silent fallback
+    // to latest would be visible as a different installed version.
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: {
+      '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+    } }
+    vi.stubGlobal('fetch', vi.fn((input: unknown) => {
+      const u = String(input)
+      if (/\/dsh-loop\/next$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: '1.2.0' }), { status: 200 }))
+      if (/\/latest$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: fake.npm['dsh-loop'].latest }), { status: 200 }))
+      return Promise.reject(new TypeError(`unit lane is offline: no stub answers ${u}`))
+    }))
+    const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: 'next' })
+    expect(result.status).toBe(200)
+    expect(installedSpec('dsh-loop')).toBe('^1.2.0')
+  })
+
+  it('does not substitute a mature release for an explicit version (#1404)', async () => {
+    fake.npm['dsh-loop'] = {
+      latest: '1.3.0',
+      versions: {
+        '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+        '1.3.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    fake.releaseHold = { mature: '1.2.0', strict: true }
+    const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: '1.3.0' })
+    expect(result.json.ok).toBe(false)
+    expect(fake.calls.filter(call => call[0] === 'add')).toEqual([['add', 'dsh-loop@1.3.0']])
+  })
+
+  it('refuses a dist-tag the package does not publish, instead of installing latest (#1404)', async () => {
+    // latest is 1.0.0 while the `next` tag points at 1.2.0: a silent fallback
+    // to latest would be visible as a different installed version.
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: {
+      '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+    } }
+    // The registry answers 404 for a tag that does not exist. That must reach
+    // the caller as a refusal: falling back to `latest` here would be the same
+    // silent substitution #1436 removed, only one step further away.
+    vi.stubGlobal('fetch', vi.fn((input: unknown) => {
+      const u = String(input)
+      if (/\/dsh-loop\/next$/.test(u)) return Promise.resolve(new Response('{"error":"version not found: next"}', { status: 404 }))
+      if (/\/latest$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: fake.npm['dsh-loop'].latest }), { status: 200 }))
+      return Promise.reject(new TypeError(`unit lane is offline: no stub answers ${u}`))
+    }))
+    const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: 'next' })
+    expect(result.status).toBe(400)
+    expect(String(result.json.error)).toContain('dist-tag')
+  })
+
+  it('refuses a dist-tag answer that is not an exact release (#1404)', async () => {
+    // latest is 1.0.0 while the `next` tag points at 1.2.0: a silent fallback
+    // to latest would be visible as a different installed version.
+    fake.npm['dsh-loop'] = { latest: '1.0.0', versions: {
+      '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      '1.2.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+    } }
+    // A mirror or a proxy can answer with something that is not a version at
+    // all. That is not a licence to install whatever `latest` is.
+    vi.stubGlobal('fetch', vi.fn((input: unknown) => {
+      const u = String(input)
+      if (/\/dsh-loop\/next$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: 'not-a-version' }), { status: 200 }))
+      if (/\/latest$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ version: fake.npm['dsh-loop'].latest }), { status: 200 }))
+      return Promise.reject(new TypeError(`unit lane is offline: no stub answers ${u}`))
+    }))
+    const result = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop', version: 'next' })
+    expect(result.status).toBe(400)
+  })
+
+  it('suppresses dead-end self-update when dshmarket is bundled in host dsh.optionalBundles (#1439)', async () => {
+    const appDir = join(home, 'dsh-next-app.asar')
+    mkdirSync(appDir, { recursive: true })
+    writeFileSync(join(appDir, 'package.json'), JSON.stringify({
+      name: 'dsh-desktop-next',
+      version: '2.0.29-next',
+      dependencies: { dshmarket: '1.88.3' },
+      dsh: { optionalBundles: ['dsh-community-market', 'dshmarket'] },
+    }))
+    // Simulate a stale profile copy left behind in package.json + node_modules.
+    const dir = profileDir('web')
+    mkdirSync(join(dir, 'node_modules', 'dshmarket'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { dshmarket: '9.9.9' } }))
+    writeFileSync(join(dir, 'node_modules', 'dshmarket', 'package.json'), JSON.stringify({ name: 'dshmarket', version: '9.9.9' }))
+    fake.npm.dshmarket = {
+      latest: '9.9.10',
+      versions: {
+        '9.9.10': { manifest: { name: 'dshmarket', version: '9.9.10', dsh: { bundle: {} } } },
+      },
+    }
+
+    const restoreAnchor = setLauncherInstallAnchorSource(() => join(appDir, 'package.json'))
+    try {
+      const status = await bed.dispatch('GET', '/dsh-market/status')
+      expect(status.status).toBe(200)
+      expect(status.json.selfManaged).toBe(false)
+      expect(status.json.selfHostBundled).toBe(true)
+
+      const updates = await bed.dispatch('GET', '/dsh-market/updates?force=1')
+      expect(updates.status).toBe(200)
+      const selfStatus = (updates.json.updates as Record<string, Record<string, unknown>>).dshmarket
+      expect(selfStatus).toMatchObject({
+        kind: 'generation',
+        version: marketVersion(),
+        current: marketVersion(),
+        latest: null,
+        updateAvailable: false,
+      })
+
+      const updateRefused = await bed.dispatch('POST', '/dsh-market/update', { name: 'dshmarket' })
+      expect(updateRefused.status).toBe(400)
+      expect(String(updateRefused.json.error)).toContain('bundled with the desktop app')
+
+      const uninstallRefused = await bed.dispatch('POST', '/dsh-market/self-uninstall', { confirm: true })
+      expect(uninstallRefused.status).toBe(400)
+      expect(String(uninstallRefused.json.error)).toContain('bundled with the desktop app')
+    } finally {
+      setLauncherInstallAnchorSource(restoreAnchor)
+    }
   })
 
   it('writes build approvals and git keys only in the host-authoritative Desktop profile', async () => {
@@ -2078,6 +2216,40 @@ describe('install flow', () => {
 
     expect(listed.status).toBe(200)
     expect(listed.json.installed['dsh-loop']).toBe('^1.0.0')
+  })
+
+  it('hides DSH Desktop built-ins while keeping catalog dsh-tauri-* plugins on GET /installed (#1761)', async () => {
+    writeFileSync(join(profileDir('web'), 'package.json'), JSON.stringify({
+      dependencies: {
+        'dsh-loop': '^1.0.0',
+        'dsh-tauri': 'link:/app/resources/node_modules/dsh-tauri',
+        'dsh-tauri-archive': 'link:/app/resources/node_modules/dsh-tauri-archive',
+        'dsh-tauri-ui': 'link:/app/resources/node_modules/dsh-tauri-ui',
+        'dsh-tauri-monitor': '^1.0.0',
+        'dsh-tauri-turnrewind': '^0.2.0',
+        'dsh-taiwind': 'link:/app/resources/node_modules/dsh-taiwind',
+        'dsh-taurine': '^1.0.0',
+      },
+      dsh: { profile: { bundles: [
+        'dsh-loop',
+        'dsh-tauri',
+        'dsh-tauri-archive',
+        'dsh-tauri-monitor',
+        'dsh-tauri-turnrewind',
+        'dsh-tauri-ui',
+        'dsh-taiwind',
+      ] } },
+    }))
+
+    const listed = await bed.dispatch('GET', '/dsh-market/installed')
+
+    expect(listed.status).toBe(200)
+    expect(Object.keys(listed.json.installed).sort()).toEqual([
+      'dsh-loop', 'dsh-taiwind', 'dsh-tauri-monitor', 'dsh-tauri-turnrewind', 'dsh-taurine',
+    ])
+    expect(listed.json.bundles).toEqual([
+      'dsh-loop', 'dsh-tauri-monitor', 'dsh-tauri-turnrewind', 'dsh-taiwind',
+    ])
   })
 
   it('treats an install as success when pnpm wrote then the host boot hit EADDRINUSE (#975)', async () => {
@@ -7023,6 +7195,29 @@ describe('theme flow', () => {
     expect((await bed.dispatch('POST', '/dsh-market/use-skin', { name: 'dsh-loop' })).status).toBe(400)
     expect((await bed.dispatch('POST', '/dsh-market/use-skin', { name: 'ghost' })).status).toBe(400)
   })
+
+  it('accepts use-skin for a scoped theme the catalog lists under a bare display name (#1433)', async () => {
+    const scoped = {
+      name: 'scoped-theme', owner: 'o', url: 'https://github.com/o/scoped-theme',
+      category: 'theme', npm: '@o/scoped-theme', description: {}, install: '', added: '',
+    }
+    registryModule.loadRegistry.mockImplementation(() => Promise.resolve({ ...REGISTRY, plugins: [...REGISTRY.plugins, scoped] }))
+    try {
+      fake.npm['@o/scoped-theme'] = {
+        latest: '1.0.0',
+        versions: { '1.0.0': { manifest: { dsh: {}, main: 'index.js' }, artifacts: ['index.js'] } },
+      }
+      const added = await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/scoped-theme' })
+      expect(added.status).toBe(200)
+      // The profile key is the npm package name, which is what the client sends.
+      expect(installedSpec('@o/scoped-theme')).toBe('^1.0.0')
+      const r = await bed.dispatch('POST', '/dsh-market/use-skin', { name: '@o/scoped-theme' })
+      expect(r.status).toBe(200)
+      expect(hot.mounts).toEqual(['@o/scoped-theme'])
+    } finally {
+      registryModule.loadRegistry.mockImplementation(() => Promise.resolve(REGISTRY))
+    }
+  })
 })
 
 describe('local-dev restore flow', () => {
@@ -11094,6 +11289,21 @@ describe('custom groups (#60)', () => {
     await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/o/dsh-loop' })
     await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/h/dsh-share' })
   }
+
+  it('moves a group one place and rejects invalid moves without changing the order (#1420)', async () => {
+    const post = (action: string, name: string, direction?: string) =>
+      bed.dispatch('POST', '/dsh-market/groups', { action, name, direction })
+    for (const name of ['work', 'daily', 'other']) await post('create', name)
+    const moved = await post('move', 'daily', 'up')
+    expect(moved.status).toBe(200)
+    expect(moved.json.groupOrder).toEqual(['daily', 'work', 'other'])
+    for (const [name, direction] of [['daily', 'up'], ['other', 'down'], ['ghost', 'up'], ['work', 'left']]) {
+      const rejected = await post('move', name, direction)
+      expect(rejected.status).toBe(400)
+      expect(rejected.json.groupOrder).toEqual(['daily', 'work', 'other'])
+    }
+    expect((await post('move', 'work', 'down')).json.groupOrder).toEqual(['daily', 'other', 'work'])
+  })
 
   it('create/rename/delete lifecycle keeps groups and groupOrder consistent', async () => {
     const created = await bed.dispatch('POST', '/dsh-market/groups', { action: 'create', name: 'work' })

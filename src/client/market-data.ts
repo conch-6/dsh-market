@@ -318,6 +318,8 @@ export interface MarketStatus {
   upstreamNewer?: string
   /** Whether the profile package manager owns the market dependency. */
   selfManaged?: boolean
+  /** True when the desktop installer bundles the market as an optional bundle (#1439). */
+  selfHostBundled?: boolean
   /** Legacy single prefix for browser bundles predating githubRoutes. */
   githubProxy?: string | null
   /** Ordered per-service routes; null means the canonical GitHub URL. */
@@ -566,15 +568,17 @@ export interface MarketLocaleStore {
 }
 
 /** Match the languages for which the market registers its own dictionary. */
-export function marketUiLocale(active: string): 'zh-CN' | 'en' | 'ja' {
+export function marketUiLocale(active: string): 'zh-CN' | 'en' | 'ja' | 'ru-RU' {
   const language = active.toLowerCase().split(/[-_]/)[0]
-  return language === 'zh' ? 'zh-CN' : language === 'ja' ? 'ja' : 'en'
+  return language === 'zh' ? 'zh-CN' : language === 'ja' ? 'ja' : language === 'ru' ? 'ru-RU' : 'en'
 }
 
 /** Release versions get a prefix and commit targets get a short SHA. */
 export function displayLatest(latest: string): string {
-  if (/^\d/.test(latest)) return 'v' + latest
+  // Check commit SHAs before digit-leading versions (#1449): 10/16 of hex SHAs
+  // start with 0-9, and semver releases always carry dots so they never match.
   if (/^[0-9a-f]{12,40}$/i.test(latest)) return latest.slice(0, 7)
+  if (/^\d/.test(latest)) return 'v' + latest
   return latest
 }
 
@@ -917,6 +921,27 @@ function looseMatches(plugin: RegistryPlugin, name: string): boolean {
   return false
 }
 
+// A Release URL identifies the repo and asset, but not a monorepo subpath.
+// Discover checks every visible card. Resolve each archive once per catalog,
+// and keep the installed package's source evidence out of this shared cache.
+const releaseEntryCache = new WeakMap<RegistryPlugin[], Map<string, RegistryPlugin | null>>()
+
+function uniqueReleaseEntry(plugins: RegistryPlugin[], spec: string): RegistryPlugin | undefined {
+  if (!spec.startsWith('https://github.com/') || !spec.includes('/releases/')) return undefined
+  let bySpec = releaseEntryCache.get(plugins)
+  if (bySpec === undefined) {
+    bySpec = new Map()
+    releaseEntryCache.set(plugins, bySpec)
+  }
+  const cached = bySpec.get(spec)
+  if (cached !== undefined) return cached ?? undefined
+  const matches = plugins.filter(plugin =>
+    typeof plugin.tarball === 'string' && catalogReleaseSourceOf(spec, plugin) !== null)
+  const entry = matches.length === 1 ? matches[0] : undefined
+  bySpec.set(spec, entry ?? null)
+  return entry
+}
+
 /** The installed dependency name a registry entry corresponds to, or null. */
 export function matchInstalledName(
   plugin: RegistryPlugin,
@@ -937,6 +962,11 @@ export function matchInstalledName(
       if (plugins === undefined) continue
       const entry = findCatalogEntryForLocal(plugins, name, repos, repoHints[name] ?? [])
       if (entry !== null && entry.url === plugin.url) return name
+      continue
+    }
+    const archive = plugins === undefined ? undefined : uniqueReleaseEntry(plugins, specStr)
+    if (archive !== undefined) {
+      if (archive.url === plugin.url && !sameSourceConflict(plugin, specStr, repos)) return name
       continue
     }
     if (depRepoIds(specStr, repos).size === 0 && plugins !== undefined && looseMatchCount(plugins, name) > 1
@@ -1739,11 +1769,8 @@ export function catalogEntryForInstalled(
   if (/^(?:link|file):/i.test(spec)) {
     return findCatalogEntryForLocal(plugins, name, repoIdentities, repoHints) ?? undefined
   }
-  if (spec.startsWith('https://github.com/') && spec.includes('/releases/')) {
-    const matches = plugins.filter(plugin =>
-      catalogReleaseSourceOf(spec, plugin) !== null && !sameSourceConflict(plugin, spec, repoIdentities))
-    if (matches.length === 1) return matches[0]
-  }
+  const archive = uniqueReleaseEntry(plugins, spec)
+  if (archive !== undefined && !sameSourceConflict(archive, spec, repoIdentities)) return archive
   return entryForDep(plugins, name, spec, repoIdentities, repoHints)
 }
 

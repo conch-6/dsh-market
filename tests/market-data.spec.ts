@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
+  displayLatest, entryForDep, installCommandFor, extractReadmeImageCandidates, extractReadmeImages, formatCount, groupSwitchState, installedForCatalog, installedStateTag, isInstalled, isMarketItself, localizeBilingual, localizeBilingualList, looksTerminal, matchInstalledName, orderedCategories, pageItems, pluginCategories, pluginName, pluginScreenshotCandidates, pluginsForFavorites, previewDimensionScore, rankThemeScreenshots, releaseNotesHttpsImage, resetGithubRouting, resetScreenshotsCache, safeScreenshots, sanitizeReleaseNotesBody, staleFavoriteUrls, themePlugins, visiblePlugins, sourceLabel, sourceErrorText, loadedSources, isPublicImageHost, safeIcon, humanOutput, failureText, catalogEntryForInstalled, installedRowCompatibility, profileBlockedText, profileBlockStillHolds } from '../src/client/market-data.ts'
 import { imageAllowed, orgPolicy, setOrgPolicy } from '../src/client/org-policy.ts'
 import type { RegistryPlugin, ScreenshotCandidate, ScreenshotRejection } from '../src/client/market-data.ts'
 
@@ -1352,6 +1352,54 @@ describe('entryForDep answers a monorepo subpackage with its own row', () => {
   })
 })
 
+describe('Discover badges for GitHub Release archives', () => {
+  const base = 'https://github.com/Owner/Repo/releases/'
+  const host = plugin({
+    name: 'WhaleMaid', url: 'https://github.com/Owner/Repo/tree/main/packages/host',
+    tarball: base + 'latest/download/dsh-whalemaid-full.tgz',
+  })
+  const sibling = plugin({
+    name: 'Other', url: 'https://github.com/Owner/Repo/tree/main/packages/other',
+    tarball: base + 'latest/download/other.tgz',
+  })
+  const name = 'dsh-whalemaid'
+  // The archive identifies only the repository. Neither the title nor the
+  // subdirectory identity alone matches the installed package.
+  const repos = { [name]: ['owner/repo'] }
+  const catalog = [sibling, host]
+
+  it.each([
+    base + 'latest/download/dsh-whalemaid-full.tgz',
+    base + 'download/v1.7.0/dsh-whalemaid-full.tgz',
+    base + 'download/v1.6.7/dsh-whalemaid-full-1.6.7.tgz',
+  ])('agrees with the Installed tab for %s', spec => {
+    const installed = { [name]: spec }
+    expect(catalogEntryForInstalled(catalog, name, spec, repos[name])).toBe(host)
+    expect(matchInstalledName(host, installed, repos, catalog)).toBe(name)
+    expect(isInstalled(sibling, installed, repos, catalog)).toBe(false)
+  })
+
+  it('requires a unique catalog owner, and reevaluates after a catalog refresh', () => {
+    const spec = base + 'latest/download/dsh-whalemaid-full.tgz'
+    const installed = { [name]: spec }
+    const copy = { ...sibling, tarball: spec }
+    const ambiguous = [host, copy]
+    expect(isInstalled(host, installed, repos, ambiguous)).toBe(false)
+    expect(isInstalled(copy, installed, repos, ambiguous)).toBe(false)
+    expect(isInstalled(host, installed, repos)).toBe(false)
+    expect(isInstalled(host, installed, repos, [host])).toBe(true)
+  })
+
+  it('does not transfer a cached match to a conflicting fork or another asset', () => {
+    const spec = base + 'latest/download/dsh-whalemaid-full.tgz'
+    const installed = { [name]: spec }
+    expect(isInstalled(host, installed, repos, catalog)).toBe(true)
+    expect(isInstalled(host, installed, { [name]: ['other/repo'] }, catalog)).toBe(false)
+    expect(isInstalled(host, { [name]: base + 'latest/download/other.tgz' }, repos, catalog)).toBe(false)
+    expect(isInstalled(host, { [name]: spec + '?v=1' }, repos, catalog)).toBe(false)
+  })
+})
+
 describe('catalogEntryForInstalled: Release archives match only the approved repo + asset', () => {
   const entry = {
     name: 'x', url: 'https://github.com/Owner/Repo',
@@ -1506,5 +1554,20 @@ describe('installedRowCompatibility (#1406)', () => {
     expect(installedRowCompatibility({}, 'ghost', null, {})).toBeUndefined()
     // A verdict for some other package is not this row's answer.
     expect(installedRowCompatibility({ other: diskVerdict }, 'ghost', null, { other: scanVerdict })).toBeUndefined()
+  })
+})
+
+describe('displayLatest (#1449)', () => {
+  it('shortens commit SHAs even when they begin with a digit', () => {
+    expect(displayLatest('8e64111000a34cbf507aba881681e0a3acfaa02a')).toBe('8e64111')
+    expect(displayLatest('deadbeefcafe')).toBe('deadbee')
+    expect(displayLatest('0123456789ab')).toBe('0123456')
+  })
+
+  it('prefixes numeric semver versions with v and leaves pre-prefixed or named strings alone', () => {
+    expect(displayLatest('0.2.4')).toBe('v0.2.4')
+    expect(displayLatest('0.2.4-rc.1')).toBe('v0.2.4-rc.1')
+    expect(displayLatest('v1.2.3')).toBe('v1.2.3')
+    expect(displayLatest('main')).toBe('main')
   })
 })
