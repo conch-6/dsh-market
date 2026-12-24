@@ -5007,7 +5007,22 @@ export function mountMarketRoutes(
           return
         }
         try {
-          sendJson(response, 200, { result: await aiSearch(query, () => loadRegistry()) })
+          // The browser holds only one catalog page (server-side paging), so
+          // resolve the picks here against the full catalog and send the
+          // ready-to-render entries alongside the result.
+          let registry: Registry | undefined
+          const load = async (): Promise<Registry> => {
+            if (registry === undefined) registry = await loadRegistry()
+            return registry
+          }
+          const result = await aiSearch(query, load)
+          const catalog = discoveryCatalog(await load()).response
+          const byUrl = new Map(catalog.plugins.map(plugin => [plugin.url, plugin]))
+          const plugins = result.picks.flatMap(pick => {
+            const plugin = byUrl.get(pick.url)
+            return plugin === undefined ? [] : [plugin]
+          })
+          sendJson(response, 200, { result, plugins })
         } catch (error) {
           if (error instanceof FindPluginError) {
             sendJson(response, error.code === 'no-model' ? 409 : 502, { code: error.code, error: error.message })
@@ -11473,5 +11488,4 @@ export function mountMarketRoutes(
     await Promise.all([discoveryManifests.dispose(), githubDiscoveryManifests.dispose()])
   }
 }
-
 

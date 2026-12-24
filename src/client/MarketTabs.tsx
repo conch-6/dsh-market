@@ -3,7 +3,7 @@
  */
 
 import { Button, Input, Menu, Pill, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import css from './Market.module.css'
 import { IconCloseOutline16 } from './icons.ts'
@@ -575,16 +575,9 @@ export function DiscoverTab({ c }: { c: DiscoverTabCtx }) {
   const recentRowRef = useRef<HTMLDivElement | null>(null)
   const failedSources = useFailedSources()
   const aiSearch = useAiSearch(t)
-  // AI picks resolved to the catalog's own entries (by repository URL: names
-  // are not unique), in the model's order, drawn exactly like ordinary results.
-  const aiMatches = useMemo(() => {
-    if (aiSearch.picks === null || catalog === null) return null
-    const byUrl = new Map(catalog.plugins.map(plugin => [plugin.url, plugin]))
-    return aiSearch.picks.flatMap(pick => {
-      const plugin = byUrl.get(pick.url)
-      return plugin === undefined ? [] : [plugin]
-    })
-  }, [aiSearch.picks, catalog])
+  // The server resolves the model's picks against the full catalog: the browser
+  // only holds one page of it, so matching here would drop almost every pick.
+  const aiMatches = aiSearch.plugins
   // Both lists contain the catalog objects, including matches by installed alias.
   const aiPlugins = aiMatches?.filter(plugin => !c.blockedPlugins.includes(plugin)) ?? null
   // Demand and the summary follow the displayed list, before filtering:

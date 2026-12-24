@@ -7,10 +7,10 @@
 import { useCallback, useRef, useState, type ReactElement } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import css from './Market.module.css'
-import { api } from './market-data.ts'
+import { api, type RegistryPlugin } from './market-data.ts'
 import { readMarketJson } from './client-version.ts'
 import { openModelSettings } from './model-settings.ts'
-import { UseMyPluginsNote, type FindPick, type FindResult } from './FindPluginCard.tsx'
+import { UseMyPluginsNote, type FindResult } from './FindPluginCard.tsx'
 import type { SearchAiMode } from './SearchInput.tsx'
 
 type Translate = (key: string) => string
@@ -19,10 +19,10 @@ const STORAGE_KEY = 'dshm-ai-search'
 type AiState =
   | { phase: 'idle' }
   | { phase: 'running'; query: string }
-  | { phase: 'done'; query: string; result: FindResult }
+  | { phase: 'done'; query: string; result: FindResult; plugins: RegistryPlugin[] }
   | { phase: 'error'; query: string; code: string; message: string }
 
-export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactElement | null; picks: FindPick[] | null } {
+export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactElement | null; plugins: RegistryPlugin[] | null } {
   const [on, setOn] = useState(() => { try { return localStorage.getItem(STORAGE_KEY) === '1' } catch { return false } })
   const [state, setState] = useState<AiState>({ phase: 'idle' })
   const seq = useRef(0)
@@ -44,10 +44,10 @@ export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactEl
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ query }),
     })
-      .then(res => readMarketJson<{ result?: FindResult }>(res))
+      .then(res => readMarketJson<{ result?: FindResult; plugins?: RegistryPlugin[] }>(res))
       .then(({ ok, body }) => {
         if (mine !== seq.current) return
-        if (ok && body.result !== undefined) setState({ phase: 'done', query, result: body.result })
+        if (ok && body.result !== undefined) setState({ phase: 'done', query, result: body.result, plugins: body.plugins ?? [] })
         else setState({ phase: 'error', query, code: body.code ?? 'model-failed', message: body.error ?? '' })
       })
       .catch((error: unknown) => {
@@ -65,8 +65,7 @@ export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactEl
   }, [reset])
 
   // In the market the picks are drawn as the market's own plugin cards (by the
-  // Discover tab); this hook only owns the line above them: what is happening,
-  // the model's one-sentence framing, or why it failed.
+  // Discover tab); this hook owns the line above them and the resolved entries.
   let status: ReactElement | null = null
   if (on) {
     status = (
@@ -89,6 +88,6 @@ export function useAiSearch(t: Translate): { mode: SearchAiMode; status: ReactEl
       </div>
     )
   }
-  const picks: FindPick[] | null = on && state.phase === 'done' ? state.result.picks : null
-  return { mode: { on, toggle, submit, reset, placeholder: t('aiSearchOn') }, status, picks }
+  const plugins: RegistryPlugin[] | null = on && state.phase === 'done' ? state.plugins : null
+  return { mode: { on, toggle, submit, reset, placeholder: t('aiSearchOn') }, status, plugins }
 }
