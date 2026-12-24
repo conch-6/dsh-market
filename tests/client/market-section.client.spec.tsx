@@ -1096,6 +1096,17 @@ describe('api() base resolution (#345)', () => {
     expect(api('dsh-market/status')).toBe('/user/a/b/dsh-market/status')
   })
 
+  it('keeps the query string (#1451)', async () => {
+    const { api } = await import('../../src/client/market-data.ts')
+    expect(api('/dsh-market/installed-compatibility?hostVersion=0.3.0-rc.3'))
+      .toBe('/dsh-market/installed-compatibility?hostVersion=0.3.0-rc.3')
+    const tag = document.createElement('base')
+    tag.setAttribute('href', 'http://host.example/app/my-dsh/')
+    document.head.appendChild(tag)
+    expect(api('/dsh-market/installed-compatibility?hostVersion=0.3.0-rc.3'))
+      .toBe('/app/my-dsh/dsh-market/installed-compatibility?hostVersion=0.3.0-rc.3')
+  })
+
   it('keeps newer changelog and note requests under that prefix too', async () => {
     const tag = document.createElement('base')
     tag.setAttribute('href', 'http://host.example/app/my-dsh/')
@@ -15272,6 +15283,47 @@ describe('compact header, detail view and quiet notes', () => {
       expect(within(dialog).queryByRole('button', { name: en.cancel })).toBeNull()
       fireEvent.click(close.at(-1)!)
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    })
+
+    it('hides the install command fold on a desktop installed detail view (#1476)', async () => {
+      stubFetch({
+        '/dsh-market/installed': { profile: 'desktop', installed: { 'dsh-loop': '^1.0.0' }, live: ['dsh-loop'], disabled: [] },
+        '/dsh-market/registry': {
+          source: 'live',
+          hostVersion: '0.1.2-alpha.2',
+          registry: {
+            ...REGISTRY,
+            plugins: REGISTRY.plugins.map(p => ({ ...p, install: `dsh plugin --profile web add ${p.name}` })),
+          },
+        },
+      })
+      render(<MarketSection {...props()} />)
+      await waitFor(() => expect(screen.getAllByRole('button', { name: 'dsh-loop' }).length).toBeGreaterThan(0))
+      fireEvent.click(screen.getAllByRole('button', { name: 'dsh-loop' })[0]!)
+      const dialog = await screen.findByRole('dialog', { name: 'dsh-loop' })
+      // There is no Install button in this view, so neither the hint that
+      // points at one nor an empty command fold may render.
+      expect(within(dialog).queryByText(en.cmdDetails)).toBeNull()
+      expect(within(dialog).queryByText(en.cmdDesktopUnavailable)).toBeNull()
+    })
+
+    it('keeps the desktop hint in the install dialog for a plugin not yet installed (#1476)', async () => {
+      stubFetch({
+        '/dsh-market/installed': { profile: 'desktop', installed: {}, live: [], disabled: [] },
+        '/dsh-market/registry': {
+          source: 'live',
+          hostVersion: '0.1.2-alpha.2',
+          registry: {
+            ...REGISTRY,
+            plugins: REGISTRY.plugins.map(p => ({ ...p, install: `dsh plugin --profile web add ${p.name}` })),
+          },
+        },
+      })
+      render(<MarketSection {...props()} />)
+      await screen.findAllByText('Loop task runner')
+      fireEvent.click(screen.getAllByRole('button', { name: en.install })[0]!)
+      fireEvent.click(await screen.findByText(en.cmdDetails))
+      expect(await screen.findByText(en.cmdDesktopUnavailable)).toBeTruthy()
     })
   })
 })

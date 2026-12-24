@@ -18,7 +18,7 @@ import { loadSponsors, sponsorStripHtml } from './sponsors.mjs'
 const sponsors = loadSponsors()
 import path from 'node:path'
 import LOCALES from '../site/locales.mjs'
-import { GUIDES, UI, CAP_NAMES, guideBody, reportBody } from './site-content.mjs'
+import { FEATURED_GUIDE_SLUGS, GUIDES, PAGE_UPDATED, UI, CAP_NAMES, guideBody, reportBody } from './site-content.mjs'
 import { GUIDE_FAQS, faqJsonLd, faqSectionHtml, hostCompatTableHtml, shareBarHtml } from './site-geo.mjs'
 import { CAT_UI, MIN_PER_CATEGORY, categoryBody, categoryItemListLd } from './site-category.mjs'
 import { TESTED_UI, loadTested, testedBody } from './site-tested.mjs'
@@ -32,14 +32,9 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const ldSafe = (s) => s.replaceAll('<', '\\u003c')
 
 // ── advertising ─────────────────────────────────────────────────────────────
-// One AdSense head tag, gated behind ADSENSE_CLIENT (matching awesome-dsh-plugin).
-// Unset emits nothing at all, including the token's own newline, so an
-// unconfigured build stays byte-clean and requests no third-party ad script.
-const ADSENSE_CLIENT = process.env.ADSENSE_CLIENT || ''
-const adHead = () =>
-  ADSENSE_CLIENT
-    ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${esc(ADSENSE_CLIENT)}" crossorigin="anonymous"></script>\n`
-    : ''
+// Auto Ads are intentionally disabled site-wide while AdSense review prep is
+// underway. Do not re-enable until scheduled by the AdSense review owner.
+const adHead = () => ''
 const AD_HEAD_TOKEN = '__AD_HEAD__\n'
 
 if (!fs.existsSync(REGISTRY_FILE)) {
@@ -122,11 +117,10 @@ const TESTED = loadTested()
 const categoryPath = (loc, id) => `${loc.urlPath}categories/${id}/`
 const CATEGORY_IDS = Object.keys(registry.categories ?? {}).filter((id) => plugins.filter((p) => p.category === id).length >= MIN_PER_CATEGORY)
 const CATEGORY_ID_SET = new Set(CATEGORY_IDS)
-// Flagship high-volume categories kept indexed with full editorial guides.
-// Remaining niche categories stay live (200 OK) for visitors with noindex, follow
-// and no ad script so the sitemap stays focused on original content rather than
-// templated outbound-link tables.
-const INDEXED_CATEGORY_IDS = new Set(['ui', 'tools', 'session', 'workflow', 'dev', 'model', 'memory', 'theme'])
+// All category pages stay live (200 OK) for visitors with noindex, follow and
+// no ad script so the sitemap stays focused on original editorial guides, data
+// reports, and policy pages rather than templated outbound-link tables.
+const INDEXED_CATEGORY_IDS = new Set()
 
 // ── landing-page catalog ────────────────────────────────────────────────────
 // Curated preview of the catalog alongside our original guides and reports,
@@ -188,18 +182,23 @@ function homeCatalog(loc) {
     .sort((a, b) => String(b.added ?? '').localeCompare(String(a.added ?? '')))
     .slice(0, FRESH_N)
 
-  const out = [
-    `<nav class="cats" aria-label="${esc(s.HOME_CATS)}">${counts
-      .map((c) => `<a href="${CATEGORY_ID_SET.has(c.id) ? categoryPath(loc, c.id) : `${loc.browsePath}#${c.id}`}">${esc(c.name)}<small>${c.n}</small></a>`)
-      .join('')}</nav>`,
-  ]
-  // Original guides, ecosystem report, and real-host install tests lead the page
-  // ahead of the curated catalog previews.
+  const out = []
+  // Focused "Common questions & guides" section directly after the hero,
+  // linking straight to /tested/, /report/, and the 6 core guides ahead of
+  // category filters and outbound catalog cards.
   const ui = UI[loc.code]
-  out.push(homeSection('guides', ui.navGuides, ui.guidesLede, 'cards',
-    [...GUIDES.map((g) => `    <li class="pcard"><a class="pname" href="${guidePath(loc, g.slug)}">${esc(g[loc.code].title)}</a><p>${esc(g[loc.code].desc)}</p></li>`),
-      `    <li class="pcard"><a class="pname" href="${reportPath(loc)}">${esc(ui.reportTitle.replace(/ — dsh-market$/, ''))}</a><p>${esc(ui.reportDesc)}</p></li>`,
-      ...(TESTED ? [`    <li class="pcard"><a class="pname" href="${testedPath(loc)}">${esc(TESTED_UI[loc.code].h1)}</a><p>${esc(TESTED_UI[loc.code].desc)}</p></li>`] : [])]))
+  const guideBySlug = new Map(GUIDES.map((g) => [g.slug, g]))
+  const featuredGuides = FEATURED_GUIDE_SLUGS.map((slug) => guideBySlug.get(slug)).filter(Boolean)
+  const guideCards = [
+    ...(TESTED ? [`    <li class="pcard"><a class="pname" href="${testedPath(loc)}">${esc(TESTED_UI[loc.code].h1)}</a><p>${esc(TESTED_UI[loc.code].desc)}</p></li>`] : []),
+    `    <li class="pcard"><a class="pname" href="${reportPath(loc)}">${esc(ui.reportTitle.replace(/ — dsh-market$/, ''))}</a><p>${esc(ui.reportDesc)}</p></li>`,
+    ...featuredGuides.map((g) => `    <li class="pcard"><a class="pname" href="${guidePath(loc, g.slug)}">${esc(g[loc.code].title)}</a><p>${esc(g[loc.code].desc)}</p></li>`),
+  ]
+  out.push(`${homeSection('guides', ui.homeGuidesHeading, ui.guidesLede, 'cards', guideCards)}
+<p class="allmore"><a href="${guidesPath(loc)}">${esc(ui.homeGuidesAll.replace('{N}', String(GUIDES.length)))}</a></p>`)
+  out.push(`<nav class="cats" aria-label="${esc(s.HOME_CATS)}">${counts
+    .map((c) => `<a href="${CATEGORY_ID_SET.has(c.id) ? categoryPath(loc, c.id) : `${loc.browsePath}#${c.id}`}">${esc(c.name)}<small>${c.n}</small></a>`)
+    .join('')}</nav>`)
   // Every section is conditional on having rows. `downloads` and `screenshots`
   // are newer catalog fields, and a snapshot that predates either one (or a
   // catalog that stops publishing them) should drop the section rather than
@@ -288,6 +287,8 @@ for (const loc of LOCALES) {
     .replaceAll('__NAV_REPORT__', () => esc(ui.navReport))
     .replaceAll('__HOME__', () => loc.urlPath)
     .replaceAll('__ABOUT__', () => loc.aboutPath)
+    .replaceAll('__CONTACT__', () => loc.contactPath)
+    .replaceAll('__TERMS__', () => loc.termsPath)
     .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replaceAll('__LOCALE_LINKS__', () => localeLinks(loc, (l) => l.installPath))
     .replaceAll(AD_HEAD_TOKEN, () => adHead())
@@ -320,6 +321,8 @@ ${c.items.map((p) => `    <li><a href="${pluginPath(loc, p.slug)}"><span class="
     .replaceAll('__HOME__', () => loc.urlPath)
     .replaceAll('__INSTALL__', () => loc.installPath)
     .replaceAll('__ABOUT__', () => loc.aboutPath)
+    .replaceAll('__CONTACT__', () => loc.contactPath)
+    .replaceAll('__TERMS__', () => loc.termsPath)
     .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replaceAll('__LOCALE_LINKS__', () => localeLinks(loc, (l) => l.browsePath))
     .replaceAll('__JUMP__', () => jump)
@@ -331,7 +334,7 @@ ${c.items.map((p) => `    <li><a href="${pluginPath(loc, p.slug)}"><span class="
 // The original-content pages (see scripts/site-content.mjs). Guides are
 // hand-written per locale; the report is computed from the catalog snapshot.
 
-function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article', extraLd = [], noindex = false, ads = true }) {
+function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article', extraLd = [], noindex = false, ads = true, dateModified = null }) {
   const ui = UI[loc.code]
   const url = ORIGIN + urlPath
   const resolved = body
@@ -339,11 +342,15 @@ function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article
     .replaceAll('__GUIDES__', () => guidesPath(loc))
     .replaceAll('__REPORT__', () => reportPath(loc))
     .replaceAll('__TESTED__', () => testedPath(loc))
+    .replaceAll('__ABOUT__', () => loc.aboutPath)
+    .replaceAll('__CONTACT__', () => loc.contactPath)
+    .replaceAll('__TERMS__', () => loc.termsPath)
+    .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replace(/__GUIDE_([a-z-]+)__/g, (_, slug) => guidePath(loc, slug))
   const mainLd = {
     '@context': 'https://schema.org', '@type': type, headline: title, description: desc,
     inLanguage: loc.htmlLang, url, mainEntityOfPage: url,
-    ...(registry.updated ? { dateModified: registry.updated } : {}),
+    ...(dateModified ? { dateModified } : {}),
     publisher: { '@type': 'Organization', name: 'dsh-market', url: ORIGIN },
   }
   const ld = ldSafe(JSON.stringify(extraLd.length ? [mainLd, ...extraLd] : mainLd))
@@ -365,6 +372,8 @@ function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article
     .replaceAll('__NAV_GUIDES__', () => esc(ui.navGuides))
     .replaceAll('__NAV_REPORT__', () => esc(ui.navReport))
     .replaceAll('__ABOUT__', () => loc.aboutPath)
+    .replaceAll('__CONTACT__', () => loc.contactPath)
+    .replaceAll('__TERMS__', () => loc.termsPath)
     .replaceAll('__PRIVACY__', () => loc.privacyPath)
     .replaceAll('__LOCALE_LINKS__', () => localeLinks(loc, pathFor))
     .replaceAll(AD_HEAD_TOKEN, () => (ads && !noindex ? adHead() : ''))
@@ -372,12 +381,29 @@ function articlePage(loc, { title, desc, urlPath, pathFor, body, type = 'Article
   write(urlPath, applyStrings(page, loc))
 }
 
+const guideBySlug = new Map(GUIDES.map((g) => [g.slug, g]))
+const guidesIndexUpdated = GUIDES.reduce((max, g) => (g.updated > max ? g.updated : max), '2026-11-01')
+const testedUpdated = TESTED?.testedAt ?? PAGE_UPDATED.report
+
+function relatedGuidesHtml(loc, guide) {
+  const ui = UI[loc.code]
+  const items = (guide.related ?? []).map((slug) => guideBySlug.get(slug)).filter(Boolean)
+  if (!items.length) return ''
+  const cards = items.map((r) => `<li><a href="${guidePath(loc, r.slug)}">${esc(r[loc.code].title)}</a><p>${esc(r[loc.code].desc)}</p></li>`).join('\n')
+  return `\n<section class="related-guides"><h2>${esc(ui.relatedHeading)}</h2><ul class="cards">\n${cards}\n</ul><p><a href="${guidesPath(loc)}">${esc(ui.relatedAll)}</a></p></section>`
+}
+
 for (const loc of LOCALES) {
   const ui = UI[loc.code]
   const cards = GUIDES.map((g) => `<li><a href="${guidePath(loc, g.slug)}">${esc(g[loc.code].title)}</a><p>${esc(g[loc.code].desc)}</p></li>`).join('\n')
+  const extras = [
+    ...(TESTED ? [`<li><a href="${testedPath(loc)}">${esc(TESTED_UI[loc.code].h1)}</a><p>${esc(TESTED_UI[loc.code].desc)}</p></li>`] : []),
+    `<li><a href="${reportPath(loc)}">${esc(ui.reportTitle.replace(/ — dsh-market$/, ''))}</a><p>${esc(ui.reportDesc)}</p></li>`,
+  ].join('\n')
   articlePage(loc, {
     title: ui.guidesTitle, desc: ui.guidesDesc, urlPath: guidesPath(loc), pathFor: guidesPath, type: 'CollectionPage',
-    body: `<h1>${esc(ui.guidesH1)}</h1><p class="lede">${esc(ui.guidesLede)}</p><ul class="cards">\n${cards}\n</ul>`,
+    dateModified: guidesIndexUpdated,
+    body: `<h1>${esc(ui.guidesH1)}</h1><p class="lede">${esc(ui.guidesLede)}</p><ul class="cards">\n${cards}\n</ul><h2>${esc(ui.guidesExtrasHeading)}</h2><ul class="cards">\n${extras}\n</ul>`,
   })
   for (const g of GUIDES) {
     const gUrl = ORIGIN + guidePath(loc, g.slug)
@@ -387,10 +413,12 @@ for (const loc of LOCALES) {
     const body = guideBody(g.slug, loc)
       + compatHtml
       + faqSectionHtml(loc, faqs, esc)
+      + relatedGuidesHtml(loc, g)
       + shareBarHtml(loc, gUrl, 'Copy shareable guide link', '复制本指南分享链接', esc)
     articlePage(loc, {
       title: `${g[loc.code].title} — dsh-market`, desc: g[loc.code].desc,
       urlPath: guidePath(loc, g.slug), pathFor: (l) => guidePath(l, g.slug), body,
+      dateModified: g.updated,
       extraLd: [
         {
           '@context': 'https://schema.org',
@@ -408,6 +436,7 @@ for (const loc of LOCALES) {
   const rUrl = ORIGIN + reportPath(loc)
   articlePage(loc, {
     title: ui.reportTitle, desc: ui.reportDesc, urlPath: reportPath(loc), pathFor: reportPath,
+    dateModified: PAGE_UPDATED.report,
     body: reportBody(loc, { plugins, registry, catName, esc, pluginPath, catalog: CATALOG, categoryPath })
       + hostCompatTableHtml(loc, esc)
       + shareBarHtml(loc, rUrl, 'Copy shareable report link', '复制生态报告分享链接', esc),
@@ -417,7 +446,24 @@ for (const loc of LOCALES) {
     title: ui.aboutTitle, desc: ui.aboutDesc, urlPath: loc.aboutPath, pathFor: (l) => l.aboutPath,
     type: 'AboutPage',
     ads: false,
+    dateModified: PAGE_UPDATED.about,
     body: fs.readFileSync(loc.about, 'utf8'),
+  })
+  if (!fs.existsSync(loc.contact)) { console.error(`${loc.contact} is missing`); process.exit(1) }
+  articlePage(loc, {
+    title: ui.contactTitle, desc: ui.contactDesc, urlPath: loc.contactPath, pathFor: (l) => l.contactPath,
+    type: 'ContactPage',
+    ads: false,
+    dateModified: PAGE_UPDATED.contact,
+    body: fs.readFileSync(loc.contact, 'utf8'),
+  })
+  if (!fs.existsSync(loc.terms)) { console.error(`${loc.terms} is missing`); process.exit(1) }
+  articlePage(loc, {
+    title: ui.termsTitle, desc: ui.termsDesc, urlPath: loc.termsPath, pathFor: (l) => l.termsPath,
+    type: 'WebPage',
+    ads: false,
+    dateModified: PAGE_UPDATED.terms,
+    body: fs.readFileSync(loc.terms, 'utf8'),
   })
   for (const id of CATEGORY_IDS) {
     const cu = CAT_UI[loc.code]
@@ -429,6 +475,7 @@ for (const loc of LOCALES) {
       title: cu.title(name), desc: cu.desc(name, n), urlPath: categoryPath(loc, id), pathFor: (l) => categoryPath(l, id), type: 'CollectionPage',
       noindex: !indexed,
       ads: indexed,
+      dateModified: registry.updated ?? null,
       body: categoryBody(loc, { id, plugins, registry, catName, esc, pluginPath, tested: TESTED, capNames: CAP_NAMES[loc.code] }),
       extraLd: [
         categoryItemListLd(loc, { id, plugins, catName, pluginPath, url: cUrl }),
@@ -447,6 +494,7 @@ for (const loc of LOCALES) {
   if (TESTED) {
     articlePage(loc, {
       title: TESTED_UI[loc.code].title, desc: TESTED_UI[loc.code].desc, urlPath: testedPath(loc), pathFor: testedPath,
+      dateModified: testedUpdated,
       body: testedBody(loc, { data: TESTED, plugins, esc, pluginPath }),
     })
   }
@@ -475,19 +523,23 @@ ${alt(pathFor)}
 // Only original editorial guides, data reports, install docs, about/privacy,
 // and flagship categories belong in the sitemap. /browse/ and long-tail
 // categories carry noindex; /p/* redirects via HTTP 301 at Cloudflare.
+// Each editorial page carries its own content last-modified date rather than
+// moving nightly with the catalog snapshot.
 const updated = registry.updated ?? new Date().toISOString().slice(0, 10)
 const indexedCategories = CATEGORY_IDS.filter((id) => INDEXED_CATEGORY_IDS.has(id))
 fs.writeFileSync(`${OUT}/sitemap.xml`, `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urlEntry((l) => l.urlPath, updated, 'weekly')}
-${urlEntry((l) => l.installPath, updated, 'monthly')}
-${urlEntry(guidesPath, updated, 'monthly')}
-${GUIDES.map((g) => urlEntry((l) => guidePath(l, g.slug), updated, 'monthly')).join('\n')}
-${urlEntry(reportPath, updated, 'daily')}
-${TESTED ? urlEntry(testedPath, updated, 'monthly') : ''}
+${urlEntry((l) => l.installPath, PAGE_UPDATED.install, 'monthly')}
+${urlEntry(guidesPath, guidesIndexUpdated, 'monthly')}
+${GUIDES.map((g) => urlEntry((l) => guidePath(l, g.slug), g.updated, 'monthly')).join('\n')}
+${urlEntry(reportPath, PAGE_UPDATED.report, 'weekly')}
+${TESTED ? urlEntry(testedPath, testedUpdated, 'monthly') : ''}
 ${indexedCategories.map((id) => urlEntry((l) => categoryPath(l, id), updated, 'weekly')).join('\n')}
-${urlEntry((l) => l.aboutPath, updated, 'yearly')}
-${urlEntry((l) => l.privacyPath, updated, 'yearly')}
+${urlEntry((l) => l.aboutPath, PAGE_UPDATED.about, 'yearly')}
+${urlEntry((l) => l.contactPath, PAGE_UPDATED.contact, 'yearly')}
+${urlEntry((l) => l.termsPath, PAGE_UPDATED.terms, 'yearly')}
+${urlEntry((l) => l.privacyPath, PAGE_UPDATED.privacy, 'yearly')}
 </urlset>
 `)
 
@@ -522,5 +574,5 @@ if (fs.existsSync(INDEX_FILE)) {
 
 // Real pages only: the stubs are redirects, not content, and counting them as
 // pages is how the deploy looked four times larger than it is.
-const pages = LOCALES.length * (5 + 2 + GUIDES.length + (TESTED ? 1 : 0) + CATEGORY_IDS.length) // index, browse, install, about, privacy, guides index, report, guides, tested, categories
+const pages = LOCALES.length * (7 + 2 + GUIDES.length + (TESTED ? 1 : 0) + CATEGORY_IDS.length) // index, browse, install, about, contact, terms, privacy, guides index, report, guides, tested, categories
 console.log(`site built: ${pages} pages (${indexedCategories.length * LOCALES.length} indexed category pages, 0 redirect stubs — /p/* handled via Cloudflare 301)`)

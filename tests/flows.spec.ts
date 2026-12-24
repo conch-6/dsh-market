@@ -10079,6 +10079,47 @@ describe('a `disabled: !!js` guard survives the toggle (#1175)', () => {
     expect(guarded.options.disabled).toBe(true)
     expect(guarded.fiber).toBeUndefined()
   })
+
+  it('switches an official subagent provider bundle: its prefix is not host infrastructure (#1469)', async () => {
+    const name = '@deepseek-ai/dsh-subagent-codex'
+    bed.dispose()
+    seedPackage(name, [
+      '- insert:',
+      '    - id: subagent-codex',
+      `      name: '${name}'`,
+      '    - id: tool-subagent-codex',
+      "      name: '@deepseek-ai/dsh-tool-subagent'",
+    ])
+    bed = createTestbed()
+    const row = entry(name, 'subagent-codex', null)
+    bed.loaderEntries.push(row)
+
+    const off = await bed.dispatch('POST', '/dsh-market/toggle', { name, enabled: false })
+
+    expect(off.status, JSON.stringify(off.json)).toBe(200)
+    expect(row.options.disabled).toBe(true)
+  })
+
+  it('still refuses the subagent seam and its in-process backends as host infrastructure', async () => {
+    for (const name of [
+      '@deepseek-ai/dsh-subagent',
+      '@deepseek-ai/dsh-subagent-fork-in-process',
+      '@deepseek-ai/dsh-subagent-spawn-in-process',
+    ]) {
+      bed.dispose()
+      seedPackage(name, [
+        '- insert:',
+        `    - id: ${name.split('/')[1]}`,
+        `      name: '${name}'`,
+      ])
+      bed = createTestbed()
+
+      const refused = await bed.dispatch('POST', '/dsh-market/toggle', { name, enabled: false })
+
+      expect(refused.status, name).toBe(403)
+      expect(String(refused.json.error)).toContain('host infrastructure')
+    }
+  })
 })
 
 describe('generic enable/disable toggle (#60)', () => {
@@ -14674,6 +14715,78 @@ describe('post-read admission and internal replay safeguards (#1345)', () => {
       expect(cancelActive).toHaveBeenCalledTimes(1)
     } finally {
       cancelBed.dispose()
+    }
+  })
+
+  it('treats an install that rewrites an already-installed package spec (renamed GitHub repo) as success instead of fake-success (#1474)', async () => {
+    // Pre-install `dsh-renamed-pkg` under a local `file:` spec (simulating an
+    // earlier install of the renamed repo), while the catalog entry still points
+    // to the old GitHub repo URL `https://github.com/o/dsh-old-repo`.
+    const oldEntry = {
+      name: 'dsh-old-repo',
+      url: 'https://github.com/o/dsh-old-repo',
+      category: 'tools',
+      description: { en: 'Renamed GitHub repo plugin', zh: '改名仓库插件' },
+      install: 'dsh plugin --profile web add github:o/dsh-old-repo',
+      stars: 5,
+    }
+    const pkgDir = join(fake.profileDir, 'node_modules', 'dsh-renamed-pkg')
+    mkdirSync(join(pkgDir, 'lib'), { recursive: true })
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
+      name: 'dsh-renamed-pkg',
+      version: '1.7.0',
+      main: 'lib/index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }))
+    writeFileSync(join(pkgDir, 'lib', 'index.js'), 'export default {}\n')
+    writeFileSync(join(pkgDir, 'cordis.patch.yml'), "- insert:\n    - id: dsh-renamed-pkg\n      name: 'dsh-renamed-pkg'\n")
+    const manifestPath = join(fake.profileDir, 'package.json')
+    const beforeManifest = readManifestAt(fake.profileDir)
+    writeFileSync(manifestPath, JSON.stringify({
+      ...beforeManifest,
+      dependencies: { ...beforeManifest.dependencies, 'dsh-renamed-pkg': 'file:./local-renamed.tgz' },
+      dsh: { ...(beforeManifest.dsh ?? {}), profile: { bundles: ['dsh-renamed-pkg'] } },
+    }))
+
+    registryModule.loadRegistry.mockImplementation(() => Promise.resolve({
+      ...REGISTRY,
+      plugins: [oldEntry, ...REGISTRY.plugins],
+    }))
+    const specBed = createTestbed(
+      {},
+      {
+        runPlugin: (async (_profile: string, args: string[]) => {
+          if (args[0] === 'add') {
+            // pnpm exits 0 and rewrites the existing package's dependency spec
+            // to `git+https://github.com/o/dsh-old-repo.git#<sha>` without
+            // adding a second dependency key.
+            const cur = readManifestAt(fake.profileDir)
+            writeFileSync(manifestPath, JSON.stringify({
+              ...cur,
+              dependencies: {
+                ...cur.dependencies,
+                'dsh-renamed-pkg': 'git+https://github.com/o/dsh-old-repo.git#64781e0dc650fc6c754c11a8322d0199f3c34a75',
+              },
+            }))
+            return { exitCode: 0, stdout: 'Packages: +1 -15\nDone\n', stderr: '', timedOut: false, cancelled: false }
+          }
+          return { exitCode: 0, stdout: '', stderr: '', timedOut: false, cancelled: false }
+        }) as never,
+        probePnpm: () => Promise.resolve(true),
+        provisionPnpm: () => Promise.resolve({ ok: true }),
+      },
+    )
+    try {
+      const r = await specBed.dispatch('POST', '/dsh-market/install', { url: oldEntry.url })
+      expect(r.status, JSON.stringify(r.json)).toBe(200)
+      expect(r.json.ok).toBe(true)
+      expect(r.json.notAPlugin).toBeUndefined()
+      expect(r.json.addedNothing).toBeFalsy()
+      expect(readManifestAt(fake.profileDir).dependencies?.['dsh-renamed-pkg'])
+        .toBe('git+https://github.com/o/dsh-old-repo.git#64781e0dc650fc6c754c11a8322d0199f3c34a75')
+    } finally {
+      specBed.dispose()
+      registryModule.loadRegistry.mockImplementation(() => Promise.resolve(REGISTRY))
     }
   })
 })
