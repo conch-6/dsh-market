@@ -5,12 +5,16 @@
  * ~14k entries) over a 256 KB/s link just to read a handful of verdicts for the
  * plugins on screen. The host now owns that file: it fetches it from the
  * public dsh-compat-data repo (through the same proxy-aware path as the
- * catalog), caches it in memory and on disk, and answers GET /dsh-market/compat
- * with ONLY the requested keys. The browser's verdict semantics are unchanged:
- * missing keys come back as `unknown`/`undeclared` exactly as before.
+ * catalog), caches it in memory and on disk, and answers POST /dsh-market/compat
+ * with ONLY the requested keys. Freshness is anchored to the data's
+ * `generatedAt` (when the scheduled GitHub Action produced it), never to when
+ * this server happened to download it. Cached data is served immediately from
+ * memory or disk (surviving restarts); a stale copy refreshes in the background
+ * instead of making the browser wait. The browser's verdict semantics are
+ * unchanged: missing keys come back as `unknown`/`undeclared`.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveDshHome } from './home-paths.ts'
 import { marketFetch } from './net.ts'
@@ -19,7 +23,7 @@ import { logEvent } from './log.ts'
 /** Upstream precomputed compatibility data (host version pinned by that repo). */
 export const COMPAT_URL = 'https://raw.githubusercontent.com/conch-6/dsh-compat-data/main/compat.json'
 
-/** How long a successfully fetched compat.json is considered fresh. */
+/** Upstream rebuilds on a 6-hour cron; freshness follows its generatedAt. */
 const COMPAT_TTL_MS = 6 * 60 * 60 * 1000
 
 export interface HostCompatibility {
@@ -39,8 +43,12 @@ type CompatData = {
   plugins: Record<string, HostCompatibility>
 }
 
-let cached: { data: CompatData; loadedAt: number } | undefined
+let cached: CompatData | undefined
 let pending: Promise<CompatData | null> | undefined
+let nextRefreshAttemptAt = 0
+
+/** When a stale refresh finds nothing newer yet, wait before trying again. */
+const REFRESH_RETRY_INTERVAL_MS = 10 * 60 * 1000
 
 function cachePath(): string {
   return join(resolveDshHome(), 'dsh-market', 'compat-cache', 'compat.json')
@@ -62,27 +70,28 @@ function writeDisk(data: CompatData): void {
   try {
     const file = cachePath()
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify(data), 'utf8')
+    const tmp = `${file}.tmp`
+    writeFileSync(tmp, JSON.stringify(data), 'utf8')
+    renameSync(tmp, file)
   } catch (error) {
     // Disk cache is a convenience; an in-memory answer still works.
     logEvent('warn', 'compat', `could not cache compat.json on disk — ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
-function isFresh(record: { loadedAt: number }): boolean {
-  return Date.now() - record.loadedAt < COMPAT_TTL_MS
+function isFresh(data: CompatData): boolean {
+  if (typeof data.generatedAt !== 'string') return false
+  const generatedAt = Date.parse(data.generatedAt)
+  if (!Number.isFinite(generatedAt)) return false
+  return Date.now() - generatedAt < COMPAT_TTL_MS
 }
 
-/**
- * Get the compat data, using disk then memory then upstream. Returns null on
- * total failure (caller falls back to the empty/unknown table).
- */
-export async function getCompatData(force = false): Promise<CompatData | null> {
-  if (!force && cached !== undefined && isFresh(cached)) return cached.data
+function fetchFromUpstream(): Promise<CompatData | null> {
   if (pending !== undefined) return pending
+  nextRefreshAttemptAt = Date.now() + REFRESH_RETRY_INTERVAL_MS
   pending = (async () => {
     try {
-      const response = await marketFetch(COMPAT_URL, { signal: AbortSignal.timeout(30_000) })
+      const response = await marketFetch(COMPAT_URL, { signal: AbortSignal.timeout(60_000) })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const parsed = JSON.parse(await response.text()) as CompatData
       if (parsed === null || typeof parsed !== 'object' || typeof parsed.plugins !== 'object' || parsed.plugins === null) {
@@ -95,24 +104,34 @@ export async function getCompatData(force = false): Promise<CompatData | null> {
         count: parsed.count,
         plugins: parsed.plugins,
       }
-      cached = { data, loadedAt: Date.now() }
+      cached = data
       writeDisk(data)
       return data
     } catch (error) {
       logEvent('warn', 'compat', `could not fetch compat.json — ${error instanceof Error ? error.message : String(error)}`)
-      // Fall back to a stale memory or disk copy rather than going empty.
-      if (cached !== undefined) return cached.data
-      const disk = readDisk()
-      if (disk !== null) {
-        cached = { data: disk, loadedAt: Date.now() }
-        return disk
-      }
-      return null
+      return cached ?? readDisk()
     } finally {
       pending = undefined
     }
   })()
   return pending
+}
+
+/**
+ * Get the compat data. Memory and disk survive as long as the file exists;
+ * a stale copy is returned immediately and refreshed in the background.
+ * Only a cold start with no cache on disk waits for upstream.
+ */
+export async function getCompatData(force = false): Promise<CompatData | null> {
+  if (cached === undefined) {
+    const disk = readDisk()
+    if (disk !== null) cached = disk
+  }
+  if (cached !== undefined) {
+    if (force || (!isFresh(cached) && Date.now() >= nextRefreshAttemptAt)) void fetchFromUpstream()
+    return cached
+  }
+  return fetchFromUpstream()
 }
 
 export interface CompatQueryResult {
