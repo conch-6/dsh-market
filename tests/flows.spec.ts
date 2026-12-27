@@ -901,6 +901,8 @@ interface Testbed {
   hostPluginCalls: unknown[]
   /** Fire a host event the market subscribes to, e.g. a plugin fiber coming up. */
   emit(event: string, payload: unknown): void
+  /** Mark the host context inactive so reading `host.loader` throws Cordis's inactive-context error (#1491). */
+  deactivateHost(): void
   dispose(): void
 }
 
@@ -914,6 +916,7 @@ function createTestbed(
   const loaderEntries: Testbed['loaderEntries'] = []
   const hostPluginCalls: unknown[] = []
   const listeners = new Map<string, ((payload: unknown) => void)[]>()
+  let hostInactive = false
   const host = {
     webServer: {
       register(route: { path: string; handler: Handler }) {
@@ -921,7 +924,10 @@ function createTestbed(
         return () => routes.delete(route.path)
       },
     },
-    loader: { entries: () => loaderEntries },
+    get loader() {
+      if (hostInactive) throw new Error('cannot get required service "loader" in inactive context')
+      return { entries: () => loaderEntries }
+    },
     plugin: (plugin: unknown) => {
       // Recorded, not asserted here: `hotMount` creates its `.dsh-market`
       // loader entry through this call, so a count of these IS the count of
@@ -994,7 +1000,10 @@ function createTestbed(
   function emit(event: string, payload: unknown): void {
     for (const callback of listeners.get(event) ?? []) callback(payload)
   }
-  return { dispatch, loaderEntries, emit, hostPluginCalls, dispose }
+  function deactivateHost(): void {
+    hostInactive = true
+  }
+  return { dispatch, loaderEntries, emit, deactivateHost, hostPluginCalls, dispose }
 }
 
 // ---------------------------------------------------------------- suite
@@ -3307,6 +3316,93 @@ describe('update flow — no npm publishing required', () => {
     expect(r.json.ok).toBe(true)
     // The version pnpm chose, so the client can name it rather than hedging.
     expect(r.json.versionUnverified).toEqual({ installed: '1.2.0' })
+  })
+
+  it('stops before changing a working plugin when another declared bundle is already missing (#1502)', async () => {
+    advanceNpmLatest('1.2.0')
+    // The host supplies its own bundles even when the market cannot see them.
+    addProfileBundle(fake.profileDir, '@deepseek-ai/dsh-base')
+    addProfileBundle(fake.profileDir, 'ghost-bundle')
+    const entry = join(fake.profileDir, 'node_modules', 'dsh-loop', 'lib', 'index.js')
+    writeFileSync(entry, 'original build')
+    const files = [join(fake.profileDir, 'package.json'), join(fake.profileDir, 'pnpm-lock.yaml'), entry]
+    const snapshot = () => files.map(file => readFileSync(file, 'utf8'))
+    const before = snapshot()
+    const callsBefore = fake.calls.length
+
+    const r = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(r.status, JSON.stringify(r.json)).toBe(422)
+    expect(r.json).toMatchObject({ ok: false, failureCode: 'MISSING_OTHER_BUNDLE', orphanBundles: ['ghost-bundle'] })
+    const zh = localizeBilingual(r.json.error, 'zh')
+    const en = localizeBilingual(r.json.error, 'en')
+    expect(zh).toContain('重新安装')
+    expect(en).toMatch(/reinstall/i)
+    expect(en).not.toBe(zh)
+    for (const message of [zh, en]) {
+      expect(message).toContain('dsh-loop')
+      expect(message).toContain('ghost-bundle')
+    }
+    // A successful rollback could also put the original files back.
+    expect(fake.calls.slice(callsBefore)).toEqual([])
+    expect(snapshot()).toEqual(before)
+  })
+
+  it('allows an update to repair the missing bundle itself (#1502)', async () => {
+    addProfileBundle(fake.profileDir, 'dsh-loop')
+    const manifest = join(fake.profileDir, 'node_modules', 'dsh-loop', 'package.json')
+    unlinkSync(manifest)
+    advanceNpmLatest('1.2.0')
+    fake.npm['dsh-loop'].versions['1.2.0'] = {
+      manifest: { dsh: { bundle: { patch: './cordis.patch.yml' } }, main: 'lib/index.js' },
+      artifacts: ['lib/index.js', 'cordis.patch.yml'],
+      artifactContents: { 'cordis.patch.yml': '- insert:\n    - id: loop-id\n      name: dsh-loop\n' },
+    }
+
+    const r = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(r.status, JSON.stringify(r.json)).toBe(200)
+    expect(JSON.parse(readFileSync(manifest, 'utf8')).version).toBe('1.2.0')
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles).toContain('dsh-loop')
+  })
+
+  it('still rolls back when the update introduces an unresolved bundle (#1502)', async () => {
+    advanceNpmLatest('1.2.0')
+    fake.profileBundleOnNextAdd = 'ghost-bundle'
+    const callsBefore = fake.calls.length
+
+    const r = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(r.status).toBe(502)
+    expect(r.json.error).toContain('ghost-bundle: bundle package is not installed')
+    expect(localizeBilingual(r.json.error, 'en')).toContain('previous build was restored')
+    expect(fake.calls.slice(callsBefore).some(call => call.includes('dsh-loop@1.0.0'))).toBe(true)
+    expect(installedSpec('dsh-loop')).toBe('^1.0.0')
+    expect(readManifestAt(fake.profileDir).dsh?.profile?.bundles ?? []).not.toContain('ghost-bundle')
+  })
+
+  it('keeps the recovery command visible when a failed trial rollback produces a long error (#1502)', async () => {
+    advanceNpmLatest('1.2.0')
+    fake.profileBundleOnNextAdd = 'ghost-bundle'
+    fake.failAddTargetOnce = {
+      target: 'dsh-loop@1.0.0',
+      stderr: 'trace '.repeat(300) + 'rollback-fixture-detail',
+    }
+
+    const r = await bed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop' })
+
+    expect(r.status).toBe(502)
+    expect(r.json.error).not.toContain('rollback-fixture-detail')
+    const zh = localizeBilingual(r.json.error, 'zh')
+    const en = localizeBilingual(r.json.error, 'en')
+    expect(zh).toContain('未能恢复')
+    expect(en).toContain('could not be restored')
+    for (const message of [zh, en]) {
+      expect(message).toContain('ghost-bundle')
+      expect(message).toContain('dsh-loop')
+      expect(message).toContain('dsh plugin --profile web install')
+    }
+    expect((await bed.dispatch('GET', '/dsh-market/logs')).text).toContain('rollback-fixture-detail')
   })
 
   it('leaves a bystander with its bundle row after a failed update restores nothing (#1040)', async () => {
@@ -11331,6 +11427,34 @@ describe('custom groups (#60)', () => {
     await bed.dispatch('POST', '/dsh-market/install', { url: 'https://github.com/h/dsh-share' })
   }
 
+  it('creates, moves, renames and deletes groups without consulting the catalog', async () => {
+    const load = registryModule.loadRegistry
+    const before = load.mock.calls.length
+    await load.withImplementation(() => Promise.reject(new Error('catalog unavailable')), async () => {
+      const post = (body: Record<string, string>) => bed.dispatch('POST', '/dsh-market/groups', body)
+      expect((await post({ action: 'create', name: 'work' })).status).toBe(200)
+      expect((await post({ action: 'create', name: 'other' })).status).toBe(200)
+      expect((await post({ action: 'move', name: 'other', direction: 'up' })).json.groupOrder).toEqual(['other', 'work'])
+      expect((await post({ action: 'rename', name: 'work', newName: 'daily' })).json.groupOrder).toEqual(['other', 'daily'])
+      expect((await post({ action: 'delete', name: 'other' })).json.groupOrder).toEqual(['daily'])
+    })
+    expect(load.mock.calls.length).toBe(before)
+  })
+
+  it('uses groups saved after the current host loaded when renaming offline', async () => {
+    hot.groups = { work: ['dsh-loop'], other: [] }
+    hot.groupOrder = ['other', 'work']
+    const load = registryModule.loadRegistry
+    const before = load.mock.calls.length
+    const result = await bed.dispatch('POST', '/dsh-market/groups', {
+      action: 'rename', name: 'work', newName: 'daily',
+    })
+    expect(result.status).toBe(200)
+    expect(hot.groups).toEqual({ daily: ['dsh-loop'], other: [] })
+    expect(hot.groupOrder).toEqual(['other', 'daily'])
+    expect(load.mock.calls.length).toBe(before)
+  })
+
   it('moves a group one place and rejects invalid moves without changing the order (#1420)', async () => {
     const post = (action: string, name: string, direction?: string) =>
       bed.dispatch('POST', '/dsh-market/groups', { action, name, direction })
@@ -13150,6 +13274,140 @@ describe('a pinned install is judged on its own release, not on latest (#581)', 
       updateBed.dispose()
     }
   })
+
+  it('returns 200 instead of inactive-loader 500 when HMR disposes the market after disabling an uninstalled bundle (#1491)', async () => {
+    const pkgName = '@deepseek-ai/dsh-subagent-codex'
+    fake.npm[pkgName] = {
+      latest: '0.3.0-rc.5',
+      versions: {
+        '0.3.0-rc.5': { manifest: { dsh: { bundle: { patch: 'cordis.patch.yml' } }, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await runDshPlugin('web', ['add', `${pkgName}@0.3.0-rc.5`])).exitCode).toBe(0)
+
+    let uninstallBed!: ReturnType<typeof createTestbed>
+    uninstallBed = createTestbed({ hostReplayWaitMs: 1_000 })
+    const codexEntry = {
+      options: { name: pkgName, id: 'subagent-codex', disabled: null as boolean | null },
+      fiber: { active: true } as unknown,
+      async update(o: { disabled: boolean | null }) {
+        codexEntry.options.disabled = o.disabled
+        if (o.disabled === true) {
+          codexEntry.fiber = undefined
+          // Exact #1491 sequence: setEntryDisabled succeeds (`fiber=false`),
+          // then profile HMR disposes the market context before the HMR replay
+          // wait reads `host.loader.entries()`.
+          uninstallBed.deactivateHost()
+          uninstallBed.dispose()
+        }
+      },
+    }
+    uninstallBed.loaderEntries.push(codexEntry as never)
+
+    try {
+      const answer = await uninstallBed.dispatch('POST', '/dsh-market/uninstall', { name: pkgName })
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200)
+      expect(answer.json).toMatchObject({ ok: true, hot: true, marketReloaded: true })
+      expect(answer.json.installed?.[pkgName]).toBeUndefined()
+    } finally {
+      uninstallBed.dispose()
+    }
+  })
+
+  it('returns 200 and still cleans disk state when host context goes inactive during pnpm remove before setEntryDisabled (#1491)', async () => {
+    const pkgName = '@deepseek-ai/dsh-subagent-codex'
+    fake.npm[pkgName] = {
+      latest: '0.3.0-rc.5',
+      versions: {
+        '0.3.0-rc.5': { manifest: { dsh: { bundle: { patch: 'cordis.patch.yml' } }, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await runDshPlugin('web', ['add', `${pkgName}@0.3.0-rc.5`])).exitCode).toBe(0)
+
+    let uninstallBed!: ReturnType<typeof createTestbed>
+    uninstallBed = createTestbed({ hostReplayWaitMs: 1_000 }, {
+      runPlugin: async (profile, argv) => {
+        const res = await runDshPlugin(profile, argv)
+        if (argv[0] === 'remove' && argv[1] === pkgName) {
+          // Cordis marks the context inactive even before our disposer runs.
+          uninstallBed.deactivateHost()
+        }
+        return res
+      },
+    })
+
+    try {
+      const answer = await uninstallBed.dispatch('POST', '/dsh-market/uninstall', { name: pkgName })
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200)
+      expect(answer.json).toMatchObject({ ok: true, hot: false, marketReloaded: true })
+      expect(answer.json.installed?.[pkgName]).toBeUndefined()
+    } finally {
+      uninstallBed.dispose()
+    }
+  })
+
+  it('syncs disabled/groups on a reloaded fiber and persists the final uninstall log after HMR dispose (#1491)', async () => {
+    const pkgName = '@deepseek-ai/dsh-subagent-codex'
+    const keeper = 'dshm-harmless-fixture'
+    fake.npm[pkgName] = {
+      latest: '0.3.0-rc.5',
+      versions: {
+        '0.3.0-rc.5': { manifest: { dsh: { bundle: { patch: 'cordis.patch.yml' } }, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    fake.npm[keeper] = {
+      latest: '1.0.0',
+      versions: {
+        '1.0.0': { manifest: { dsh: {}, main: 'lib/index.js' }, artifacts: ['lib/index.js'] },
+      },
+    }
+    expect((await runDshPlugin('web', ['add', `${pkgName}@0.3.0-rc.5`])).exitCode).toBe(0)
+    expect((await runDshPlugin('web', ['add', `${keeper}@1.0.0`])).exitCode).toBe(0)
+
+    // Seed disabled + group membership on disk like the #1491 follow-up report.
+    hot.disabled = new Set([pkgName])
+    hot.groups = { 'fix1491-cleanup-group': [pkgName, keeper] }
+    hot.groupOrder = ['fix1491-cleanup-group']
+
+    let oldBed!: ReturnType<typeof createTestbed>
+    let reloadedBed: ReturnType<typeof createTestbed> | null = null
+    oldBed = createTestbed({ hostReplayWaitMs: 1_000 }, {
+      runPlugin: async (profile, argv) => {
+        const res = await runDshPlugin(profile, argv)
+        if (argv[0] === 'remove' && argv[1] === pkgName) {
+          // Profile HMR watches package.json, disposes the old market fiber,
+          // and mounts the replacement fiber BEFORE the old fiber reaches its
+          // post-uninstall disk cleanup (#1491 follow-up).
+          oldBed.deactivateHost()
+          oldBed.dispose()
+          reloadedBed = createTestbed({ hostReplayWaitMs: 0 })
+        }
+        return res
+      },
+    })
+
+    try {
+      const answer = await oldBed.dispatch('POST', '/dsh-market/uninstall', { name: pkgName })
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200)
+      expect(answer.json).toMatchObject({ ok: true, marketReloaded: true })
+      expect(reloadedBed).not.toBeNull()
+
+      // The replacement fiber booted while disk still held the old disabled/group
+      // rows; its immediate GET /installed must reflect the post-uninstall disk state.
+      const installedRes = await reloadedBed!.dispatch('GET', '/dsh-market/installed')
+      expect(installedRes.status).toBe(200)
+      expect(installedRes.json.disabled).toEqual([])
+      expect(installedRes.json.groups).toEqual({ 'fix1491-cleanup-group': [keeper] })
+
+      // The final `uninstall` event from the disposed fiber must still land in log.ndjson.
+      const persistedLog = readFileSync(join(fake.profileDir, '.dsh-market', 'log.ndjson'), 'utf8')
+      expect(persistedLog).toContain('"event":"uninstall"')
+      expect(persistedLog).toContain(`${pkgName} exit=0`)
+    } finally {
+      reloadedBed?.dispose()
+      oldBed.dispose()
+    }
+  })
 })
 
 describe('Issue #991 Desktop stable npm update route', () => {
@@ -13479,6 +13737,41 @@ describe('Agent-safe drain mode (#411)', () => {
     }
     throw new Error('drain operation did not settle')
   }
+
+  it('refuses a missing sibling before queuing a public update for idle (#1502)', async () => {
+    await seedInstalledLoop()
+    advanceLatest('1.2.0')
+    addProfileBundle(fake.profileDir, 'ghost-bundle')
+    const agent = new FakeAgent('main', 'running')
+    const drainBed = createTestbed({}, undefined, agentsService([agent]))
+    try {
+      const result = await drainBed.dispatch('POST', '/dsh-market/api/v1/updates', {
+        packageName: 'dsh-loop', busyPolicy: 'drain',
+      })
+      expect(result.status).toBe(422)
+      expect(result.json.failure).toMatchObject({ code: 'MISSING_OTHER_BUNDLE', retryable: false })
+      expect(result.json.operation).toBeUndefined()
+      expect(agent.held).toBe(false)
+    } finally { drainBed.dispose() }
+  })
+
+  it('checks for newly missing bundles again after the wait for idle (#1502)', async () => {
+    await seedInstalledLoop()
+    advanceLatest('1.2.0')
+    const agent = new FakeAgent('main', 'running')
+    const drainBed = createTestbed({}, undefined, agentsService([agent]))
+    try {
+      const callsBefore = fake.calls.length
+      const accepted = await drainBed.dispatch('POST', '/dsh-market/update', { name: 'dsh-loop', busyPolicy: 'drain' })
+      expect(accepted.status).toBe(202)
+      addProfileBundle(fake.profileDir, 'ghost-bundle')
+      agent.finishTurn()
+      const completed = await settled(drainBed, accepted.json.operationId)
+      expect(completed).toMatchObject({ state: 'failed', failure: { code: 'MISSING_OTHER_BUNDLE' } })
+      expect(fake.calls.length).toBe(callsBefore)
+      expect(agent.held).toBe(false)
+    } finally { drainBed.dispose() }
+  })
 
   it('defers an update while an Agent runs and applies it after idle', async () => {
     await seedInstalledLoop()

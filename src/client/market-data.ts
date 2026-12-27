@@ -12,7 +12,7 @@ import type { CheckoutRecoveryStatus } from '../pending-checkout-links.ts'
 export type { SharedHostPackageDependencyFinding } from '../diagnostics.ts'
 
 import type { LocalizedText, RegistryPlugin, ListQuery, HostCompatibility, HostCompatibilityMap } from '../catalog-query.ts'
-import { pluginCategories, visiblePlugins } from '../catalog-query.ts'
+import { isMarketItself, pluginCategories, visiblePlugins } from '../catalog-query.ts'
 export type { LocalizedText, RegistryPlugin, HostCompatibility, HostCompatibilityMap, TimeRange, ListQuery } from '../catalog-query.ts'
 export { TIME_RANGE_DAYS, pluginCategories, hostCompatibilityKey, isMarketItself, withinDays, visiblePlugins } from '../catalog-query.ts'
 
@@ -639,6 +639,27 @@ export type SortField = 'downloads' | 'stars' | 'added'
 export type SortDir = 'desc' | 'asc'
 /** Combined sort key sent to visiblePlugins. */
 export type SortKey = `${SortField}-${SortDir}`
+
+/**
+ * The category chips offered by Discover: with every source selected the
+ * catalog's full list stays as before; with one source selected, only
+ * categories that source actually has a (non-market) entry in remain.
+ * Uses the same source identity rule as visiblePlugins above.
+ */
+export function categoriesForSource(
+  plugins: readonly RegistryPlugin[],
+  categories: Registry['categories'],
+  source: string,
+): string[] {
+  const all = Object.keys(categories)
+  if (source === 'all') return all
+  const present = new Set<string>()
+  for (const plugin of plugins) {
+    if (isMarketItself(plugin) || (plugin.source?.id ?? 'public') !== source) continue
+    for (const id of pluginCategories(plugin)) present.add(id)
+  }
+  return all.filter(id => present.has(id))
+}
 
 /**
  * Favorites tab listing: only bookmarked catalog entries, then the usual

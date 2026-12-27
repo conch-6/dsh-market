@@ -168,7 +168,7 @@ describe('introducedDuplicateNames (#230)', () => {
 })
 
 describe('manifest host compatibility matrix', () => {
-  it('admits every DSH host version tested in CI, including 0.3.0-rc.5 and 0.4.0-alpha.1 (#1481)', () => {
+  it('admits every DSH host version tested in CI, including 0.3.0-rc.5 and 0.4.0-rc.1 (#1481)', () => {
     const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       engines?: Record<string, string>
       peerDependencies?: Record<string, string>
@@ -182,11 +182,13 @@ describe('manifest host compatibility matrix', () => {
     expect(versions).toContain('0.3.0-rc.2')
     expect(versions).toContain('0.3.0-rc.3')
     expect(versions).toContain('0.3.0-rc.5')
-    expect(versions).toContain('0.4.0-alpha.1')
+    expect(versions).toContain('0.4.0-rc.1')
     for (const version of versions) {
       expect(satisfiesRange(version, range, { includePrerelease: true }), `${version} vs ${range}`).toBe(true)
       expect(satisfiesRange(version, enginesRange, { includePrerelease: true }), `${version} vs engines.dsh ${enginesRange}`).toBe(true)
     }
+    expect(satisfiesRange('0.4.0', range, { includePrerelease: true })).toBe(true)
+    expect(satisfiesRange('0.4.0', enginesRange, { includePrerelease: true })).toBe(true)
     expect(satisfiesRange('0.5.0-alpha.1', enginesRange, { includePrerelease: true })).toBe(true)
   })
 })

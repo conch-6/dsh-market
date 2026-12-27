@@ -4,7 +4,7 @@
 
 import { Button, Input, Menu, Pill, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import css from './Market.module.css'
 import { IconCloseOutline16 } from './icons.ts'
 import {
@@ -94,7 +94,7 @@ export function nextRecentPageStop(row: HTMLElement, direction: 1 | -1, wrap = f
   return 0
 }
 
-export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement | null>; t: (key: 'recentPrev' | 'recentNext') => string }) {
+export function RecentArrows({ rowRef, t, itemCount }: { rowRef: RefObject<HTMLDivElement | null>; t: (key: 'recentPrev' | 'recentNext') => string; itemCount?: number }) {
   const [edges, setEdges] = useState({ left: false, right: false })
   const arrowsRef = useRef<HTMLSpanElement | null>(null)
   useEffect(() => {
@@ -111,7 +111,7 @@ export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement |
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     observer?.observe(row)
     return () => { row.removeEventListener('scroll', measure); observer?.disconnect() }
-  }, [rowRef])
+  }, [rowRef, itemCount])
   // Turns the page by itself every RECENT_AUTOPLAY_MS so every new plugin (and
   // the sponsored one up front) gets seen; at the end it goes back to the
   // start. Pauses while the pointer or focus is in the strip or on the arrows,
@@ -233,6 +233,58 @@ export function RecentArrows({ rowRef, t }: { rowRef: RefObject<HTMLDivElement |
         <IconChevronRightOutline14 size={14} />
       </button>
     </span>
+  )
+}
+
+/**
+ * Isolated child component for the "Recently added" strip so `recentTile`
+ * (including sponsor lookup/rendering) executes INSIDE `<SponsorErrorBoundary>`
+ * rather than eagerly in `DiscoverTab`'s own render.
+ */
+export function RecentStrip<T>({
+  recentCollapsed,
+  toggleRecentCollapsed,
+  recentRowRef,
+  recentPlugins,
+  recentTile,
+  hideRecent,
+  t,
+}: {
+  recentCollapsed: boolean
+  toggleRecentCollapsed: () => void
+  recentRowRef: RefObject<HTMLDivElement>
+  recentPlugins: readonly T[]
+  recentTile: (plugin: T) => ReactNode
+  hideRecent: () => void
+  t: (key: 'recentlyAdded' | 'recentHide' | 'recentPrev' | 'recentNext') => string
+}) {
+  return (
+    <section className={css.recentBlock} aria-labelledby="dshm-recently-added">
+      <div className={css.recentHead}>
+        <h3 id="dshm-recently-added" className={css.favoritesSectionHead}>
+          <button
+            type="button"
+            className={css.recentToggle}
+            aria-expanded={!recentCollapsed}
+            aria-controls="dshm-recent-grid"
+            onClick={toggleRecentCollapsed}
+          >
+            {recentCollapsed ? <IconChevronRightOutline14 size={14} /> : <IconChevronDownOutline14 size={14} />}
+            {t('recentlyAdded')}
+          </button>
+        </h3>
+        {!recentCollapsed && <RecentArrows rowRef={recentRowRef} t={t} itemCount={recentPlugins.length} />}
+        <Button variant="ghost" size="sm" className={css.recentHide} onClick={hideRecent}>{t('recentHide')}</Button>
+      </div>
+      {/* #940: clipped in place, never unmounted. */}
+      <div
+        id="dshm-recent-grid"
+        ref={recentRowRef}
+        className={recentCollapsed ? `${css.recentRow} ${css.recentCollapsed}` : css.recentRow}
+      >
+        {recentPlugins.map(plugin => recentTile(plugin))}
+      </div>
+    </section>
   )
 }
 
