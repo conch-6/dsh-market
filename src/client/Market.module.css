@@ -120,6 +120,10 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    "Compatible" means the declared range is satisfied, not that the plugin
    was tested on this host (RFC 2714 §4.4). */
 .hostRequirement{border:.5px solid var(--dsw-alias-border-l3,#d9dde3);color:var(--dsw-alias-label-secondary,#5c6570);border-radius:999px;min-width:0;max-width:18em;padding:1px 8px;font-size:11px;line-height:17px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The local verdict is versioned and must stay readable, even when favorite
+   actions consume almost the entire footer of a narrow card. */
+.favoriteLocalLine{display:flex;min-width:0}
+.favoriteLocalRequirement{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .hostRequirementBad{border-color:var(--dsw-alias-state-error-primary,#dc2626);color:var(--dsw-alias-state-error-primary,#dc2626);background:#dc262614}
 .hostFilterNote{margin-top:6px;color:var(--dsw-alias-label-tertiary,#8b93a1);font-size:12px;line-height:18px}
 .okState{font-size:12px;font-weight:600;color:var(--dsw-alias-state-success-primary,#16a34a);white-space:nowrap}
@@ -188,8 +192,11 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
    disclosures are separate bands. The card's own .desc / .byline stay put. */
 .confirmBody{display:flex;flex-direction:column;gap:12px}
 /* A step wider than the default Modal so the signature — owner, version,
-   downloads, stars, date — stays one line. Notes stay wider than this (#739). */
-.confirmModal{width:min(560px,92vw);max-width:min(560px,92vw);max-height:100%}
+   downloads, stars, date — stays one line. Notes stay wider than this (#739).
+   The class is repeated on purpose: the host's `.dialog` width rule is a single
+   class in a stylesheet injected after this one, so the widths have to
+   out-rank it instead of relying on source order (#1516). */
+.confirmModal.confirmModal{width:min(560px,92vw);max-width:min(560px,92vw);max-height:100%}
 /* The host frame already insets the card. Cap against that box, then scroll
    the body so the title and the install buttons stay put. */
 .confirmContent{flex:1 1 auto;min-height:0;overflow:hidden}
@@ -1152,7 +1159,8 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .groupAddPick input{flex-shrink:0;margin:0}
 .groupAddPick .nm{font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .groupAddFooterMeta{margin-right:auto;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280);align-self:center}
-/* Size to content; cap against the host frame and scroll only when needed. */
+/* Size to content; cap against the host frame and scroll only when needed.
+   The repeated class out-ranks the host Modal's default width (#1516). */
 .hostPreviewModal.hostPreviewModal{width:min(520px,92vw);max-width:min(520px,92vw);max-height:min(86vh,720px)}
 .hostPreviewContent{flex:1 1 auto;min-height:0;overflow:hidden}
 .hostPreviewContent > :last-child{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
@@ -1433,8 +1441,9 @@ button.tag:hover{border-color:var(--dsw-alias-label-secondary,#5c6570);color:var
 .notesLink{display:block;background:0 0;border:none;padding:0;margin:2px 0 0;font:inherit;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary,#6b7280);cursor:pointer;text-align:left}
 .notesLink:hover{color:var(--dsw-alias-label-primary,#1f2328)}
 /* Wider only for prose release notes — npm/commit lists stay at the default
-   Modal width so a short changelog does not sit in a half-empty box. */
-.notesModalWide{width:min(640px,92vw);max-width:min(640px,92vw)}
+   Modal width so a short changelog does not sit in a half-empty box.
+   The repeated class out-ranks the host Modal's default width (#1516). */
+.notesModalWide.notesModalWide{width:min(640px,92vw);max-width:min(640px,92vw)}
 /* Cap height so a long release body scrolls inside the dialog instead of
    stretching the Modal past the viewport (same idea as .notesPre / .commentsMount).
    flex:0 keeps short lists from growing into empty space above the footer. */

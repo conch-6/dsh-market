@@ -40,7 +40,18 @@ export interface UpdateStatus {
   kind: 'github' | 'npm' | 'linked' | 'generation'
   version: string | null
   current: string | null
+  /**
+   * The offered release. For a GitHub install whose repository `package.json`
+   * is readable and comparable this is that version (#1512); the commit
+   * stays in `current`, and in `unreleasedCommit` when the version did not move.
+   */
   latest: string | null
+  /**
+   * For a GitHub install whose `latest` is the repository's package.json
+   * version (#1512), the remote commit that version was read from. Update
+   * notes use this commit, not the displayed version, to bound the range.
+   */
+  latestCommit?: string
   /**
    * A NEWER version exists. Forwards only, always — every caller reads it
    * as "there is an upgrade" and labels a button accordingly.
@@ -922,19 +933,19 @@ async function remoteGitVersion(spec: string, region: Region): Promise<string | 
  * ref the user did choose, where "the line moved" is not the same question as
  * "there is something new to install".
  *
- * @returns true/false when both versions are readable and comparable, and
- *   null when the question cannot be answered that way: no installed version,
- *   a spec that names a branch or tag on purpose (that line IS the user's
- *   choice), a non-GitHub host, an unreachable raw file, or a version on
- *   either side that is not semver. On null the caller must compare commits —
- *   never read null as "current", or a private host would stop reporting
- *   updates altogether.
+ * @returns the verdict plus the remote version that produced it when both
+ *   versions are readable and comparable, and null when the question cannot
+ *   be answered that way: no installed version, a spec that names a branch or
+ *   tag on purpose (that line IS the user's choice), a non-GitHub host, an
+ *   unreachable raw file, or a version on either side that is not semver. On
+ *   null the caller must compare commits — never read null as "current", or a
+ *   private host would stop reporting updates altogether.
  */
 async function gitVersionUpdate(
   spec: string,
   installedVersion: string | null,
   region: Region,
-): Promise<boolean | null> {
+): Promise<{ update: boolean; version: string } | null> {
   if (installedVersion === null) return null
   // `#branch`, `#tag`, and `#semver:` installs chose a line of their own: a
   // new commit on it is exactly what those users asked to hear about (#446).
@@ -946,7 +957,7 @@ async function gitVersionUpdate(
   const remoteVersion = await remoteGitVersion(spec, region)
   if (remoteVersion === null) return null
   const compared = compareVersions(remoteVersion, installedVersion)
-  return compared === null ? null : compared > 0
+  return compared === null ? null : { update: compared > 0, version: remoteVersion }
 }
 
 /**
@@ -1183,7 +1194,7 @@ export async function checkUpdates(
         // Ask about the ref the install actually names. Answering with the
         // default branch for a `#branch` install compares two lines that
         // never converge, so the row reported an update forever (#446).
-        const latest = await resolveHeadCommit(
+        const head = await resolveHeadCommit(
           repo, activeRegion(), process.env, githubRefOfTarget(spec) ?? undefined,
         )
         // A floating install has no release boundary: the commit comparison
@@ -1191,12 +1202,17 @@ export async function checkUpdates(
         // publishing (#824). The repository's own version decides when both
         // sides are readable; commits decide everything else.
         const byVersion = await gitVersionUpdate(spec, version, activeRegion())
+        const moved = current !== null && head !== null && current !== head
         result[name] = {
-          kind: 'github', version, current, latest,
-          updateAvailable: byVersion ?? (current !== null && latest !== null && current !== latest),
-          ...(byVersion === null && (latest === null || current === null) ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
-          ...(byVersion === false && current !== null && latest !== null && current !== latest
-            ? { unreleasedCommit: latest } : {}),
+          // The repository's own version is what the user is offered (#1512):
+          // a commit SHA identifies the build but does not tell them which
+          // release they are getting. `current` stays the installed commit and
+          // the commit comparison keeps deciding when no version is readable.
+          kind: 'github', version, current, latest: byVersion?.version ?? head,
+          updateAvailable: byVersion?.update ?? moved,
+          ...(byVersion === null && (head === null || current === null) ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
+          ...(byVersion?.update === false && moved ? { unreleasedCommit: head } : {}),
+          ...(byVersion !== null && head !== null ? { latestCommit: head } : {}),
         }
       } else if (isGitHostedSpec(spec)) {
         // Private / self-hosted git (Gitea, GitLab, raw git+https). Never ask
@@ -1214,16 +1230,20 @@ export async function checkUpdates(
           ?? (archiveKey === null ? null : lockCommits.get(archiveKey) ?? null)
         // Ask about the ref the install actually names, exactly as the
         // github branch above does (#446).
-        const latest = await resolveGitRemoteHead(spec, gitRefOfTarget(spec) ?? undefined)
+        const head = await resolveGitRemoteHead(spec, gitRefOfTarget(spec) ?? undefined)
         // Same rule as the github branch above (#824): the repository's own
         // version decides when both sides are readable, commits otherwise.
         const byVersion = await gitVersionUpdate(spec, version, activeRegion())
+        const moved = current !== null && head !== null && current !== head
         result[name] = {
-          kind: 'github', version, current, latest,
-          updateAvailable: byVersion ?? (current !== null && latest !== null && current !== latest),
-          ...(byVersion === null && (latest === null || current === null) ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
-          ...(byVersion === false && current !== null && latest !== null && current !== latest
-            ? { unreleasedCommit: latest } : {}),
+          // Same version-only target as the github branch above (#1512).
+          // Other hosts have no raw version read (`byVersion` is null) and
+          // keep the commit, exactly as before.
+          kind: 'github', version, current, latest: byVersion?.version ?? head,
+          updateAvailable: byVersion?.update ?? moved,
+          ...(byVersion === null && (head === null || current === null) ? { checkFailed: true as const, checkError: 'unavailable' as const } : {}),
+          ...(byVersion?.update === false && moved ? { unreleasedCommit: head } : {}),
+          ...(byVersion !== null && head !== null ? { latestCommit: head } : {}),
         }
       } else {
         // A URL install (release archive, self-hosted tarball) has no

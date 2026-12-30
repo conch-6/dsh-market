@@ -440,6 +440,73 @@ it.each(['en', 'zh'])('shows the pre-existing missing plugin once in %s and keep
   expect(screen.getByText(reason, { selector: '[class*="opStatusBad"]' })).toBeTruthy()
 })
 
+describe('Update all with a missing plugin (#1523)', () => {
+  const missing = {
+    __status: 422, ok: false, failureCode: 'MISSING_OTHER_BUNDLE', orphanBundles: ['missing-b'],
+    error: 'Reinstall missing-b or remove it before trying again.',
+  }
+  const sent = () => fetchCalls.filter(call => call.path === '/dsh-market/update').map(call => (call.body as { name: string }).name)
+  function showBatch(update: (name: string, busyPolicy?: string) => { ok: boolean }, agentDrain = false) {
+    const names = ['dsh-a', 'dsh-b', 'dsh-c']
+    const done = new Set<string>()
+    stubFetch({
+      '/dsh-market/status': { active: false, pnpm: true, boot: 'boot-1', installed: {}, agentDrain },
+      '/dsh-market/installed': { profile: 'desktop', installed: Object.fromEntries(names.map(name => [name, '^1.0.0'])), live: [] },
+      '/dsh-market/updates': () => ({ updates: Object.fromEntries(names.map(name => [name, {
+        kind: 'npm', current: done.has(name) ? '1.2.0' : '1.0.0', latest: '1.2.0', updateAvailable: !done.has(name),
+      }])) }),
+      '/dsh-market/update': ({ name, busyPolicy }: { name: string; busyPolicy?: string }) => {
+        const result = update(name, busyPolicy)
+        if (result.ok) done.add(name)
+        return result
+      },
+    })
+    render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+  }
+  async function updateAll(count: number) {
+    fireEvent.click(await screen.findByRole('button', { name: `${en.updateAll} (${count})` }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: en.updating })).toBeNull())
+  }
+
+  it('stops after one refusal, explains the whole batch once and only fails the attempted task', async () => {
+    showBatch(() => missing)
+    await updateAll(3)
+    expect(sent()).toEqual(['dsh-a'])
+    expect(screen.getByText(en.batchMissingPlugin.replace('{0}', 'missing-b').replace('{1}', '3'))).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en.opTitle) }))
+    const failures = document.querySelectorAll('[class*="opStatusBad"]')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]!.textContent).toContain('missing-b')
+  })
+
+  it('keeps earlier successes and retries only the remaining offers after repair', async () => {
+    let repaired = false
+    showBatch(name => name === 'dsh-a' || repaired ? { ok: true } : missing)
+    await updateAll(3)
+    expect(sent()).toEqual(['dsh-a', 'dsh-b'])
+    expect(screen.getByText(en.batchMissingPlugin.replace('{0}', 'missing-b').replace('{1}', '2'))).toBeTruthy()
+    repaired = true
+    await updateAll(2)
+    expect(sent()).toEqual(['dsh-a', 'dsh-b', 'dsh-b', 'dsh-c'])
+  })
+
+  it('continues after a failure specific to one plugin', async () => {
+    showBatch(name => name === 'dsh-a' ? { __status: 422, ok: false, error: 'Invalid plugin' } : { ok: true })
+    await updateAll(3)
+    expect(sent()).toEqual(['dsh-a', 'dsh-b', 'dsh-c'])
+  })
+
+  it('waits for the fallback request when the host no longer supports drain', async () => {
+    showBatch((_, busyPolicy) => busyPolicy === 'drain'
+      ? { __status: 400, ok: false, unsupported: true, failureCode: 'AGENT_DRAIN_UNSUPPORTED' }
+      : missing, true)
+    await updateAll(3)
+    expect(fetchCalls.filter(call => call.path === '/dsh-market/update').map(call => call.body))
+      .toEqual([{ name: 'dsh-a', busyPolicy: 'drain' }, { name: 'dsh-a' }])
+    expect(screen.getByText(en.batchMissingPlugin.replace('{0}', 'missing-b').replace('{1}', '3'))).toBeTruthy()
+  })
+})
+
 describe('an update that drops rows it never targeted (#1384)', () => {
   it('names the plugins that lost their start-up row instead of reporting a plain success', async () => {
     // The host's in-place update rewrote dsh.profile.bundles and left 17
@@ -1529,6 +1596,34 @@ describe('api() base resolution (#345)', () => {
       expect(dialog.queryByText('First plugin notes')).toBeNull()
       expect(dialog.queryByText(en.notesLoadFail)).toBeNull()
       expect(fetchMock.mock.calls.some(([url]) => url === `/dsh-market/changelog?name=dsh-notify&target=${latestSha}`)).toBe(true)
+    })
+
+    it('keeps the remote commit as the changelog boundary while showing GitHub versions (#1512)', async () => {
+      const GIT_HEAD = '5e792a45c05b80960df05c07d73e9fb2f36a8279'
+      const GIT_OLD = 'a5694c56f081123c9dea04a71265378920654e95'
+      const fetchMock = stubFetch({
+        '/dsh-market/installed': { profile: 'web', installed: { 'dsh-ck-mode': 'github:hjkl950217/dsh-ck-mode' }, live: [], notes: {} },
+        '/dsh-market/updates': { updates: { 'dsh-ck-mode': {
+          kind: 'github', version: '1.3.0', current: GIT_OLD, latest: '1.4.0', latestCommit: GIT_HEAD, updateAvailable: true,
+        } } },
+        '/dsh-market/changelog': { kind: 'commits', commits: { found: true, items: [
+          { sha: GIT_HEAD, message: 'Release 1.4.0', date: '2026-12-28T00:00:00Z' },
+        ] } },
+      })
+      render(<MarketSection {...props()} preferredSubsectionId="installed" />)
+      fireEvent.click(await screen.findByRole('button', { name: re(en.notesLink) }))
+      const dialogElement = await screen.findByRole('dialog')
+      const dialog = within(dialogElement)
+      expect(await dialog.findByText('Release 1.4.0')).toBeTruthy()
+      expect(dialog.queryByText(en.notesCommitsRecent)).toBeNull()
+      const range = dialogElement.querySelector(`.${css.notesRange}`)?.textContent ?? ''
+      expect(range).toContain('1.3.0')
+      expect(range).toContain('1.4.0')
+      expect(range).not.toContain(GIT_OLD.slice(0, 7))
+      const changelogUrl = String(fetchMock.mock.calls.find(([url]) => String(url).includes('/dsh-market/changelog?'))?.[0])
+      const params = new URL(changelogUrl, 'http://localhost').searchParams
+      expect(params.get('name')).toBe('dsh-ck-mode')
+      expect(params.get('target')).toBe(GIT_HEAD)
     })
   })
 
@@ -6934,6 +7029,59 @@ describe('favorites (#414)', () => {
     })
     await screen.findByText(en.hostRequirement.replace('{0}', '^9.9.9'))
     expect(screen.queryByText(en.hostRequirementLoading)).toBeNull()
+  })
+
+  it('distinguishes the installed version from the catalog on favorite cards (#1511)', async () => {
+    localStorage.setItem('dshm-host-filter', 'all')
+    const plugins = ['installed-fav', 'incompatible-fav', 'unknown-fav', 'not-installed-fav', 'theme-fav'].map((name, i) => ({
+      ...REGISTRY.plugins[0], name, npm: name, url: `https://github.com/fav/${name}`, version: '0.9.0',
+      ...(i === 4 ? { category: 'theme' } : {}),
+    }))
+    const local = (status: 'compatible' | 'incompatible', version: string) => ({
+      status, version, basis: 'manifest', requirement: '>=0.3.0',
+      declarations: [{ kind: 'engine', range: '>=0.3.0' }],
+    })
+    stubFetch({
+      '/dsh-market/registry': {
+        source: 'live', hostVersion: '0.4.0-rc.1',
+        registry: { ...REGISTRY, count: plugins.length, plugins },
+      },
+      '/dsh-market/installed': {
+        profile: 'web', installed: { 'installed-fav': '^0.9.2', 'unknown-fav': '^0.9.2', 'incompatible-fav': '0.9.2', 'theme-fav': '0.9.3' },
+        live: ['installed-fav', 'incompatible-fav', 'theme-fav'], disabled: [], groups: {}, groupOrder: [],
+        favorites: plugins.map(p => p.url),
+        installedCompatibility: {
+          'installed-fav': local('compatible', '0.9.2'),
+          'incompatible-fav': local('incompatible', '0.9.2'),
+          'theme-fav': local('compatible', '0.9.3'),
+        },
+      },
+      '/dsh-market/discovery-compatibility': (body: any) => ({
+        hostVersion: '0.4.0-rc.1',
+        plugins: Object.fromEntries(body.packages.map((name: string) => [name, {
+          status: name === 'incompatible-fav' ? 'compatible' : 'incompatible',
+          basis: 'manifest', requirement: '<0.4.0-0',
+          declarations: [{ kind: 'engine', range: '<0.4.0-0' }],
+        }])),
+      }),
+    })
+    render(<MarketSection {...props()} />)
+    const cardFor = (name: string) => screen.getByText(name).closest('[class*="card"], article') as HTMLElement
+    await screen.findByText('installed-fav')
+    await waitFor(() => expect(cardFor('installed-fav').querySelector('[data-status="incompatible"]')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: re(en.tabFavorites) }))
+    await waitFor(() => expect(within(cardFor('installed-fav')).getByText('Local v0.9.2 · Compatible with DSH')).toBeTruthy())
+    const good = within(cardFor('installed-fav'))
+    expect(good.getByText('Local v0.9.2 · Compatible with DSH').getAttribute('data-status')).toBe('compatible')
+    expect(good.getByText('Catalog v0.9.0')).toBeTruthy()
+    expect(good.queryByText('DSH <0.4.0-0')).toBeNull()
+    expect(within(cardFor('incompatible-fav')).getByText('Local v0.9.2 · Incompatible with DSH').getAttribute('data-status')).toBe('incompatible')
+    expect(within(cardFor('unknown-fav')).getByText('Local version unknown · Local compatibility unknown').getAttribute('data-status')).toBe('unknown')
+    expect(within(cardFor('not-installed-fav')).getByText('DSH <0.4.0-0').getAttribute('data-status')).toBe('incompatible')
+    expect(within(cardFor('not-installed-fav')).queryByText('Catalog v0.9.0')).toBeNull()
+    const theme = within(screen.getByText('theme-fav').closest('article')!)
+    expect(theme.getByText('Catalog v0.9.0')).toBeTruthy()
+    expect(theme.getByText('Local v0.9.3 · Compatible with DSH').getAttribute('data-status')).toBe('compatible')
   })
 
   it('removing a favorite drops it from the favorites tab', async () => {

@@ -130,6 +130,9 @@ export function installedRowCompatibility(
   return scanKey === null ? undefined : scan[scanKey]
 }
 
+/** Local manifest verdict and exact version read in the same snapshot. */
+export type InstalledCompatibilityMap = Record<string, HostCompatibility & { version?: string }>
+
 /** Profile dependency map: package name → install spec. */
 export type InstalledMap = Record<string, string>
 
@@ -230,11 +233,15 @@ export interface UpdateStatus {
   /** `github` | `npm` | `linked` | `generation` — the last is a host-managed
       install (#497): `latest` names a newer release, never an offer. */
   kind?: string
-  /** What is installed and what the source of truth offers — versions for npm
-      packages, commit shas for github installs; the notes dialog (#294) shows
-      the range between them in whichever form reads best. */
+  /** What is installed and what the source of truth offers. For a github
+      install `current` is the installed commit and `latest` is the repository
+      package.json version when readable and comparable (#1512), else the
+      remote commit. */
   current?: string | null
   latest?: string | null
+  /** With a github version target (#1512), the remote commit that version was
+      read from. Update notes keep using this commit as their range boundary. */
+  latestCommit?: string
   /** A plain dependency, not a plugin (#793): a newer release may exist but is never offered. */
   notAPlugin?: boolean
   /** A newer build on a tag other than `latest` (#867): named so a pin ahead of
@@ -493,7 +500,7 @@ export interface InstalledPayload {
    * `node_modules`: a row with nothing on disk has no version to describe and
    * keeps asking the discovery scan.
    */
-  installedCompatibility?: HostCompatibilityMap
+  installedCompatibility?: InstalledCompatibilityMap
   /** Plugins the user switched off; persisted across restarts (#60). */
   disabled?: string[]
   /**

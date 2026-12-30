@@ -231,7 +231,7 @@ export function useMarketOperations(c: MarketOperationsIn) {
       .catch(() => {})
   }, [])
 
-  const doUpdate = useCallback((name: string, force = false, restore = false, compatVersion?: string, confirmAgentsRunning = false, eligibleVersion?: string, preferReject = false, selectedCompatibleVersion?: string | null) => {
+  const doUpdate = useCallback((name: string, force = false, restore = false, compatVersion?: string, confirmAgentsRunning = false, eligibleVersion?: string, preferReject = false, selectedCompatibleVersion?: string | null): Promise<{ missingPlugins: string[] } | void> => {
     const status = updates[name]
     const automatic = compatVersion === undefined && !force && !restore
     // Automatic offers use a distinct stored target from the manual dialog
@@ -361,11 +361,11 @@ export function useMarketOperations(c: MarketOperationsIn) {
         }
         // The preflight already names the missing plugin and explains how to
         // repair it. Keep that message intact for both the banner and Tasks.
-        if (body.failureCode === 'MISSING_OTHER_BUNDLE' && typeof body.error === 'string') {
-          const reason = body.error
+        if (body.failureCode === 'MISSING_OTHER_BUNDLE') {
+          const reason = failureText(body, { fallback: t('updateFail') })
           setRecords(list => patchRecord(list, updateRecordId, { state: 'failed', reason }))
           setInstallError(reason)
-          return
+          return { missingPlugins: Array.isArray(body.orphanBundles) ? body.orphanBundles.map(String) : [] }
         }
         if (status === 409 && body.staleTarget === true) {
           setRecords(list => patchRecord(list, updateRecordId, { state: 'failed', reason: String(body.error ?? 'Update target changed') }))
@@ -432,12 +432,11 @@ export function useMarketOperations(c: MarketOperationsIn) {
           }
           refreshInstalled()
         } else {
-          if (body.unsupported === true) {
+          if (body.unsupported === true && !preferReject) {
             // The Host lost the drain capability after the status sample;
             // retry once on the ordinary reject path (FR-9).
             setRecords(list => drop(list, updateRecordId))
-            void doUpdate(name, force, restore, compatVersion, confirmAgentsRunning, eligibleVersion, true, compatibleVersion ?? null)
-            return
+            return doUpdate(name, force, restore, compatVersion, confirmAgentsRunning, eligibleVersion, true, compatibleVersion ?? null)
           }
           // A wait is a failure with its own answer below, not a lock to queue behind.
           if (status === 409 && releaseBlocked === null) {
@@ -649,11 +648,14 @@ export function useMarketOperations(c: MarketOperationsIn) {
       exists while a user is actually looking at one plugin's notes, and
       closing the dialog abandons the render — the server side caches the
       payload, so reopening is cheap. */
-  const openNotes = useCallback((name: string, current: string | null, latest: string | null, target: string | null, repoUrl: string | null) => {
+  const openNotes = useCallback((name: string, current: string | null, latest: string | null, target: string | null, repoUrl: string | null, displayTarget: string | null = null) => {
     notesRequest.current?.abort()
     const request = new AbortController()
     notesRequest.current = request
-    setNotesFor({ name, current, latest, target, repoUrl })
+    // `target` bounds the changelog request (a version, or the remote commit
+    // behind a GitHub version target — #1512); `displayTarget` is the version
+    // the dialog shows at the right of the range when those differ.
+    setNotesFor({ name, current, latest, target, displayTarget, repoUrl })
     setUpdateNotes(null)
     setNotesState('loading')
     // The Update button may install an older, mature version than the repo's
